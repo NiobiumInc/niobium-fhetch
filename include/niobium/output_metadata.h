@@ -52,13 +52,16 @@ struct OutputMetadata {
 
     /// Parses and runs every check of the specification: magic, sentinel
     /// (byte-swapped: BigEndianWriter), version, exact size, every label within
-    /// the pool, a valid `output:` label, and unique. Throws RecordError.
+    /// the pool, a valid `output:` label, and unique; every value as validate()
+    /// requires. Throws RecordError.
     static OutputMetadata parse(const std::byte* data, std::size_t size);
     static OutputMetadata parse(const std::vector<std::byte>& bytes) { return parse(bytes.data(), bytes.size()); }
     static OutputMetadata read(const std::filesystem::path& path);
 
-    /// Every label a valid `output:` label, unique; the counts fit their fields.
-    /// Throws RecordError (BadLabel, DuplicateLabel, InvalidArgument).
+    /// Every label a valid `output:` label, unique; every scaling factor finite
+    /// and positive, every scale degree and slot count at least 1; the counts
+    /// fit their fields. Throws RecordError (BadLabel, DuplicateLabel,
+    /// BadOutputValue, InvalidArgument).
     void validate() const;
 
     /// The file's bytes, after validate().
