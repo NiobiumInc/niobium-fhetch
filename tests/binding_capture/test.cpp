@@ -41,6 +41,7 @@
 #include <iostream>
 #include <memory>
 #include <set>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -259,6 +260,28 @@ int main() {
     check(!std::filesystem::exists(failed_dir / (failed + ".nbbr")) &&
               !std::filesystem::exists(failed_dir / (failed + ".nbom")),
           "a failed capture writes neither file and removes stale ones");
+
+    // A name that makes no valid label (here a space) fails the capture, not
+    // the recording, and the warning says the program will not accept uploads.
+    compiler.reset();
+    compiler.set_program_info("binding_capture_bad_name", "1.0", "an input name with a space");
+    compiler.set_program_directory(dir / "bad_name");
+    std::ostringstream said;
+    auto* const out = std::cout.rdbuf(said.rdbuf());
+    compiler.tag_input("query 1", x);
+    compiler.start();
+    compiler.probe("y", y);
+    compiler.stop();
+    std::cout.rdbuf(out);
+    const auto bad_dir = compiler.get_program_directory();
+    const auto bad = compiler.program_name();
+    check(std::filesystem::exists(bad_dir) && !std::filesystem::exists(bad_dir / (bad + ".nbbr")) &&
+              !std::filesystem::exists(bad_dir / (bad + ".nbom")),
+          "an input name that is no valid label records, with neither file");
+    const auto warning = said.str();
+    check(warning.find("'input:query 1'") != std::string::npos &&
+              warning.find("will not accept uploads") != std::string::npos,
+          "and the warning names the label and says the program will not accept uploads");
 
     std::filesystem::remove_all(dir);
     std::cout << g_passed << " passed, " << g_failed << " failed\n";

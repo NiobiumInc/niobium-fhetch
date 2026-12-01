@@ -45,6 +45,10 @@ void warn(const std::string& what) {
     std::cout << "[NIOBIUM] WARNING: binding record: " << what << std::endl;
 }
 
+// What a failed capture costs the program, said with every warning of one.
+constexpr const char* kNoUploads =
+    "; the program gets no binding record or output metadata, so it will not accept uploads";
+
 // Runs a capture step on a capture that has not failed. A failure warns and
 // fails the capture, which then writes no binding files: it never fails the
 // recording.
@@ -55,7 +59,7 @@ void guarded(const char* what, F&& step) {
     try {
         std::forward<F>(step)(capture);
     } catch (const std::exception& e) {
-        warn(std::string(what) + ": " + e.what() + "; the recording gets no binding record");
+        warn(std::string(what) + ": " + e.what() + kNoUploads);
         capture.failed = true;
     }
 }
@@ -176,7 +180,7 @@ BindingFiles write_binding_files(const BindingCapture& capture, const std::files
             out.output_metadata = metadata_path.filename().string();
         }
     } catch (const std::exception& e) {
-        warn(std::string("write: ") + e.what() + "; the recording gets no binding record");
+        warn(std::string("write: ") + e.what() + kNoUploads);
         remove_both();
         return {};
     }
