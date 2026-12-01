@@ -120,6 +120,8 @@ enum class RecordErrc : std::uint8_t {
     // Writer
     InvalidArgument,
     Io,
+    // Output metadata
+    BadOutputValue,  ///< a scaling factor, scale degree or slot count no ciphertext has
 };
 
 class RecordError : public std::runtime_error {

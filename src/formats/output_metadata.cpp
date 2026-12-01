@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -102,6 +103,13 @@ void OutputMetadata::validate() const {
             detail::fail(RecordErrc::BadLabel, kWhat, problem);
         if (!seen.insert(e.label).second)
             detail::fail(RecordErrc::DuplicateLabel, kWhat, "label '" + e.label + "' appears twice");
+        if (!std::isfinite(e.scaling_factor) || e.scaling_factor <= 0)
+            detail::fail(RecordErrc::BadOutputValue, kWhat,
+                         "'" + e.label + "' has scaling factor " + std::to_string(e.scaling_factor) +
+                             "; it is finite and positive");
+        if (e.scale_degree == 0)
+            detail::fail(RecordErrc::BadOutputValue, kWhat, "'" + e.label + "' has scale degree 0; it is at least 1");
+        if (e.slots == 0) detail::fail(RecordErrc::BadOutputValue, kWhat, "'" + e.label + "' has 0 slots; it is at least 1");
         pool_len += e.label.size();
     }
     if (entries.size() > UINT32_MAX || pool_len > UINT32_MAX)

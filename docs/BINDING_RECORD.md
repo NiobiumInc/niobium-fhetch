@@ -237,7 +237,10 @@ server delivers it with every result as `result.nbom`. Conventions as above.
 
 A reader MUST check magic, sentinel (byte-swapped: distinct error), version and
 exact file size; that every label lies within the pool, is a valid `output:`
-label, and is unique. Reserved fields are ignored on read.
+label, and is unique; and that every entry's `scaling_factor` is finite and
+positive, its `scale_degree` at least 1 and its `slots` at least 1. `slots`
+at most `n/2` is left to the consumer, which knows `n`. Reserved fields are
+ignored on read.
 
 ## Versioning
 

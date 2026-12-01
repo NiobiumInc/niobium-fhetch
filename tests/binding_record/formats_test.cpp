@@ -34,6 +34,7 @@
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -330,6 +331,17 @@ void test_output_metadata(const std::filesystem::path& dir) {
     fails([](auto& b) { b[79] = std::byte{'!'}; }, RecordErrc::BadLabel, "output:!", "nbom: a disallowed label byte");
     fails([](auto& b) { poke<std::uint32_t>(b, 48, 0); }, RecordErrc::DuplicateLabel, "output:y",
           "nbom: two entries with one label");
+    fails([](auto& b) { poke<double>(b, 32, 0.0); }, RecordErrc::BadOutputValue, "scaling factor",
+          "nbom: a scaling factor of 0");
+    fails([](auto& b) { poke<double>(b, 32, -0x1p40); }, RecordErrc::BadOutputValue, "scaling factor",
+          "nbom: a negative scaling factor");
+    fails([](auto& b) { poke<double>(b, 32, std::numeric_limits<double>::quiet_NaN()); }, RecordErrc::BadOutputValue,
+          "scaling factor", "nbom: a NaN scaling factor");
+    fails([](auto& b) { poke<double>(b, 56, std::numeric_limits<double>::infinity()); }, RecordErrc::BadOutputValue,
+          "'output:z' has scaling factor", "nbom: an infinite scaling factor");
+    fails([](auto& b) { poke<std::uint32_t>(b, 40, 0); }, RecordErrc::BadOutputValue, "scale degree 0",
+          "nbom: a scale degree of 0");
+    fails([](auto& b) { poke<std::uint32_t>(b, 44, 0); }, RecordErrc::BadOutputValue, "0 slots", "nbom: 0 slots");
 
     auto bad = meta;
     bad.entries[1].label = "const:z";
@@ -338,6 +350,10 @@ void test_output_metadata(const std::filesystem::path& dir) {
     check_record_error([&] { bad.write(dir / "bad.nbom"); }, RecordErrc::DuplicateLabel, "output:y",
                        "nbom: writing a duplicate label (and no file)");
     check(!std::filesystem::exists(dir / "bad.nbom"), "nbom: a refused write leaves no file");
+    OutputMetadata label_only;
+    label_only.set(OutputMetadataEntry{"output:y"});
+    check_record_error([&] { (void)label_only.serialize(); }, RecordErrc::BadOutputValue, "'output:y'",
+                       "nbom: writing an entry with only its label set");
     check_record_error([&] { (void)OutputMetadata::read(dir / "missing.nbom"); }, RecordErrc::Io, "missing.nbom",
                        "nbom: reading a missing file");
 }
