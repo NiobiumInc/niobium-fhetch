@@ -1131,20 +1131,24 @@ void niobium::Compiler::release_openfhe_data_for_replay() {
     // these clears. g_stored_cc is deliberately kept: the factory
     // registration it holds is what result()'s probe deserialization binds
     // to, and it owns no key material.
-    g_stored_ciphertexts.clear();
-    g_stored_ciphertexts.shrink_to_fit();
     lbcrypto::CryptoContextImpl<DCRTPoly>::ClearEvalMultKeys();
     lbcrypto::CryptoContextImpl<DCRTPoly>::ClearEvalAutomorphismKeys();
     lbcrypto::CryptoContextImpl<DCRTPoly>::ClearEvalSumKeys();
-    clear_captured_inputs();
+    detail::release_inputs_for_replay();
+    std::cout << "[NIOBIUM] Released OpenFHE eval keys + captured inputs ahead of "
+                 "replay (release_openfhe_data_at_replay(false) to keep them)"
+              << std::endl;
+}
+
+void niobium::detail::release_inputs_for_replay() {
+    g_stored_ciphertexts.clear();
+    g_stored_ciphertexts.shrink_to_fit();
+    niobium::compiler().clear_captured_inputs();
 #if defined(__GLIBC__)
     // glibc keeps freed pages in the process; hand them back, or the replay
     // worker runs on top of a parent still as large as before the release.
     malloc_trim(0);
 #endif
-    std::cout << "[NIOBIUM] Released OpenFHE eval keys + captured inputs ahead of "
-                 "replay (release_openfhe_data_at_replay(false) to keep them)"
-              << std::endl;
 }
 
 void niobium::Compiler::refresh_all_inputs() {
