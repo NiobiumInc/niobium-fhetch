@@ -8,6 +8,7 @@
 #include "niobium/fhetch_sim/simulator.h"
 #include "binding_files.h"
 #include "compiler_internal.h"
+#include "local_replay.h"
 #include "niobium/fhetch_recording.h"
 #include "niobium/trace_writer.h"
 #include "niobium/checks.h"
@@ -38,6 +39,7 @@ extern char** environ;
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <set>
 
 // OpenFHE hollow mode global — defined in libOPENFHEcore.
@@ -186,6 +188,11 @@ struct Compiler::Impl {
     // linear-scan when re-tagging an existing record. Kept in sync
     // wherever captured_inputs is mutated.
     std::unordered_map<std::string, size_t> captured_input_index;
+    // Repeated tags (detail::input_instance_name): how many times each name
+    // was tagged, and for each `<name>_<n>` the name and n it stands for.
+    // Cleared with captured_inputs.
+    std::unordered_map<std::string, uint32_t> input_tag_counts;
+    std::unordered_map<std::string, std::pair<std::string, uint32_t>> input_instances;
 
     // The binding record and output metadata the auto-facade captures as it
     // tags inputs, outputs and keys (binding_capture.h); written by stop().
@@ -551,6 +558,8 @@ void Compiler::reserve_addresses(uint64_t next_addr) {
 void Compiler::clear_captured_inputs() {
     impl_->captured_inputs.clear();
     impl_->captured_input_index.clear();
+    impl_->input_tag_counts.clear();
+    impl_->input_instances.clear();
 }
 
 void Compiler::clear_captured_outputs() {
@@ -589,6 +598,8 @@ void Compiler::reset() {
     impl_->binding = {};
     impl_->captured_inputs.clear();
     impl_->captured_input_index.clear();
+    impl_->input_tag_counts.clear();
+    impl_->input_instances.clear();
     impl_->captured_outputs.clear();
     impl_->captured_output_index.clear();
     trace().clear();
@@ -806,6 +817,31 @@ uint32_t Compiler::epoch_id() const {
 // Replay — run the FHETCH simulator
 // ============================================================================
 
+namespace {
+
+// Warn about a name this process tagged another number of times than the
+// recording under `dir` did (<prog>.inputs.json): the instances it did not
+// tag again replay with their recorded data, as in the compiler's replay.
+void warn_partial_retags(const std::filesystem::path& dir, const std::string& prog,
+                         const std::unordered_map<std::string, uint32_t>& tag_counts) {
+    auto recorded = fhetch::list_source_inputs(dir, prog);
+    if (!recorded) return;
+    std::map<std::string, uint32_t> recorded_counts;
+    for (const auto& input : *recorded)
+        ++recorded_counts[input.instance_of.empty() ? input.name : input.instance_of];
+    for (const auto& [name, count] : recorded_counts) {
+        auto here = tag_counts.find(name);
+        if (here != tag_counts.end() && here->second != count)
+            std::cerr << "[NIOBIUM] WARNING: replay: '" << name << "' recorded " << count
+                      << " time(s) but tagged " << here->second
+                      << " time(s) in this process; the instances not tagged use their"
+                         " recorded data. Tag it every time or not at all."
+                      << std::endl;
+    }
+}
+
+}  // namespace
+
 bool Compiler::replay() {
     // Hardware-format guard rails. The in-process simulator executes in
     // ordinary form only, and the transport replay engine couples Montgomery
@@ -878,6 +914,22 @@ bool Compiler::replay() {
     // up transparently.
     if (impl_->target != "local") {
         return dispatch_to_compiler_target();
+    }
+
+    // ----- Cache-hit replay in a process that did not record -----------------
+    // Its captured inputs hold only what it tagged again: not the inputs it
+    // skipped, nor what the recording captured at stop() (the bootstrap
+    // precompute). Replay the project from disk instead, as the cooperative
+    // path does; an input tagged again was written to its files when tagged.
+    if (!impl_->stopped) {
+        warn_partial_retags(get_program_directory(), impl_->full_program_name(),
+                            impl_->input_tag_counts);
+        if (impl_->release_at_replay)
+            release_openfhe_data_for_replay();
+        if (const char* drv = std::getenv("NBCC_FHETCH_DRIVER"); drv != nullptr && *drv != '\0')
+            return run_local_fhetch_driver();
+        return replay_project("local", get_program_directory(), impl_->opt_level,
+                              /*niobium_hw=*/false);
     }
 
     // Cache-hit replay: the recording pass populated captured_outputs in
@@ -1419,6 +1471,13 @@ void Compiler::write_replay_json(const detail::BindingFiles& binding_files) {
             idx["ids_file"] = prog + ".input_" + input.name + ".ids";
             idx["bin_file"] = prog + ".input_" + input.name + ".bin";
             idx["instances_count"] = 1;
+            // A repeated tag names the input it repeats, so a replay can tell
+            // a partial re-tag (see warn_partial_retags).
+            if (auto repeat = impl_->input_instances.find(input.name);
+                repeat != impl_->input_instances.end()) {
+                idx["instance_of"] = repeat->second.first;
+                idx["instance"] = repeat->second.second;
+            }
             // Staleness metadata for cooperative replay: the on-disk file this
             // input was loaded from and its mtime at record time. A later
             // replay run compares the current mtime to refresh only changed
@@ -1682,6 +1741,26 @@ slice_per_element_moduli(niobium::CapturedKind kind, const std::vector<uint64_t>
 }
 
 }  // namespace
+
+std::string input_instance_name(const std::string& input_name) {
+    auto& impl = niobium::compiler_impl(niobium::compiler());
+    const uint32_t n = impl.input_tag_counts[input_name];
+    std::string name = n == 0 ? input_name : input_name + "_" + std::to_string(n);
+    const auto repeat = impl.input_instances.find(name);
+    const bool clash = n == 0 ? repeat != impl.input_instances.end()
+                              : impl.captured_input_index.count(name) != 0U;
+    if (clash && n == 0)
+        throw std::invalid_argument("tag_input: '" + name + "' is already the name of tag " +
+                                    std::to_string(repeat->second.second + 1) + " of '" +
+                                    repeat->second.first + "'; rename one of them");
+    if (clash)
+        throw std::invalid_argument("tag_input: tag " + std::to_string(n + 1) + " of '" + input_name +
+                                    "' is recorded as '" + name +
+                                    "', which is already another input's name; rename one of them");
+    if (n > 0) impl.input_instances[name] = {input_name, n};
+    ++impl.input_tag_counts[input_name];
+    return name;
+}
 
 void for_each_captured_input(const std::function<void(const CapturedInputRecord&)>& cb) {
     const auto& impl = niobium::compiler_impl(niobium::compiler());
