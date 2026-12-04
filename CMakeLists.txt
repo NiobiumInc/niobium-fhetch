@@ -121,6 +121,7 @@ set(CORE_SOURCES
 set(RECORDER_SOURCES
     src/auto_facade.cpp
     src/binding_capture.cpp
+    src/binding_files.cpp
     src/compiler.cpp
     src/fhetch_sync.cpp
     src/local_replay.cpp

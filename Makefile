@@ -420,6 +420,10 @@ test-binding-capture-release: build-release ## The recorder writes <prog>.nbbr a
 	$(call set-build-config,Release,build)
 	$(BUILD_DIR)/tests/binding_capture_test
 
+test-binding-labels-release: build-release ## The recorder writes the binding labels an IR-only producer gives (Release)
+	$(call set-build-config,Release,build)
+	$(BUILD_DIR)/tests/binding_labels_test
+
 test-replay-out-release: build-release ## replay_project scopes nbcc_fhetch_replay's --out to the project dir (Release)
 	$(call set-build-config,Release,build)
 	$(BUILD_DIR)/tests/replay_out_test
@@ -443,7 +447,8 @@ test-release: \
     test-replay-out-release \
     test-fhetch-core-release \
     test-binding-formats-release \
-    test-binding-capture-release  ## Run all currently-passing Release tests
+    test-binding-capture-release \
+    test-binding-labels-release  ## Run all currently-passing Release tests
 
 # Python bindings dev/smoke targets (config/build + roundtrip tests) live in
 # their own makefile, mirroring bindings/python/CMakeLists.txt. Shares this file's

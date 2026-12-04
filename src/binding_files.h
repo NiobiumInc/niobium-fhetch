@@ -13,7 +13,9 @@
  *        recording captures (docs/BINDING_RECORD.md), and writing them.
  *
  * The Compiler owns one BindingCapture, next to its captured inputs, and
- * clears it with them; the auto-facade fills it (binding_capture.h).
+ * clears it with them. The auto-facade fills it from OpenFHE objects
+ * (binding_capture.h); the IR builder's binding labels fill it from the
+ * producer's own (capture_binding_labels).
  */
 #pragma once
 
@@ -22,8 +24,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace niobium::detail {
 
@@ -39,6 +43,23 @@ struct BindingCapture {
 
 /// The Compiler's capture (defined in compiler.cpp).
 BindingCapture& binding_capture();
+
+/// Runs `step` on the Compiler's capture unless it has failed already. Capture
+/// is a by-product of recording and never fails one: an exception from `step`
+/// warns, naming `what`, and marks the capture failed.
+void capture_step(const char* what, const std::function<void(BindingCapture&)>& step);
+
+/// Adds the primes of `moduli` the capture does not hold yet, each with its
+/// root of unity `roots[i]`, after those it holds. Throws when `ring_dim`
+/// differs from the capture's, when a prime it holds comes with another root,
+/// or past 65535 primes.
+void add_moduli(BindingCapture& capture, std::uint64_t ring_dim, const std::vector<std::uint64_t>& moduli,
+                const std::vector<std::uint64_t>& roots);
+
+/// Adds the objects and output metadata the IR builder's binding labels name
+/// (fhetch_api.h, tag_label and tag_output_metadata), as one capture step: any
+/// label it cannot record whole fails the capture.
+void capture_binding_labels();
 
 /// The files write_binding_files wrote, relative to its directory; empty for
 /// one it did not write.
