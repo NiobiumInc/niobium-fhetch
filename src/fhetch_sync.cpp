@@ -5,10 +5,8 @@
 // tagged through niobium::fhetch::tag_input / tag_output (fhetch_recording.h)
 // into the Compiler's captured inputs and output probes, so Compiler::replay()
 // and the bundle writer see pure-FHETCH flows the same way they see the
-// OpenFHE auto-facade path, and its binding labels into the binding capture.
-// The IR builder knows nothing of the Compiler.
+// OpenFHE auto-facade path. The IR builder knows nothing of the Compiler.
 
-#include "binding_files.h"
 #include "compiler_internal.h"
 #include "niobium/compiler.h"
 #include "niobium/fhetch_recording.h"
@@ -63,7 +61,6 @@ void sync_fhetch_state_to_compiler() {
                                   recording::polynomial_address(*r.poly), r.modulus.value_or(0));
         });
     }
-    capture_binding_labels();
 }
 
 }  // namespace niobium::detail

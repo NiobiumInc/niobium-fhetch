@@ -414,8 +414,10 @@ bool Compiler::stop() {
 
     // The binding record and output metadata (docs/BINDING_RECORD.md), so data
     // from a client that never ran the program (a labelled NBBF upload) can be
-    // bound by label instead of by .ids position, and results rebuilt.
-    const auto binding_files = detail::write_binding_files(impl_->binding, dir, impl_->full_program_name());
+    // bound by label instead of by .ids position, and results rebuilt. The
+    // IR builder's labels are this cycle's alone, so they go into a copy.
+    const auto binding_files =
+        detail::write_binding_files(detail::with_binding_labels(impl_->binding), dir, impl_->full_program_name());
 
     // Write fhetch_replay.json with inputs, outputs, and modulus table
     write_replay_json(binding_files);

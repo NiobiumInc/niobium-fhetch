@@ -260,16 +260,20 @@ void add_moduli(BindingCapture& capture, std::uint64_t ring_dim, const std::vect
     }
 }
 
-void capture_binding_labels() {
+BindingCapture with_binding_labels(BindingCapture capture) {
     const auto& labelled = rec::labelled_polynomials();
     const auto& metadata = rec::labelled_output_metadata();
-    if (labelled.empty() && metadata.empty()) return;
-    capture_step("labels", [&](BindingCapture& capture) {
+    if (capture.failed || (labelled.empty() && metadata.empty())) return capture;
+    try {
         const auto objects = group_by_label(labelled);
         TraceRoots trace_roots(rec::transform_roots());
         for (const auto& [label, polys] : objects) add_labelled_object(capture, trace_roots, label, polys);
         add_labelled_metadata(capture, objects, metadata);
-    });
+    } catch (const std::exception& e) {
+        warn(std::string("labels: ") + e.what() + kNoUploads);
+        capture.failed = true;
+    }
+    return capture;
 }
 
 BindingFiles write_binding_files(const BindingCapture& capture, const std::filesystem::path& dir,
