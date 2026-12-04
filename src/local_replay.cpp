@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -240,9 +241,11 @@ bool load_bp_bin(const fs::path& bin_path, const std::vector<uint64_t>& ids,
 namespace niobium {
 namespace fhetch {
 
-bool load_source_inputs(const fs::path& dir, const std::string& prog, const PolySink& sink) {
+std::optional<std::vector<SourceInput>> list_source_inputs(const fs::path& dir,
+                                                           const std::string& prog) {
+    std::vector<SourceInput> out;
     fs::path idx_path = dir / (prog + ".inputs.json");
-    if (!fs::exists(idx_path)) return true;  // a trace with no live-in inputs is fine
+    if (!fs::exists(idx_path)) return out;  // a trace with no live-in inputs is fine
 
     nlohmann::json j;
     try {
@@ -250,23 +253,34 @@ bool load_source_inputs(const fs::path& dir, const std::string& prog, const Poly
         in >> j;
     } catch (const std::exception& e) {
         std::cerr << "[fhetch_sim] failed to parse " << idx_path << ": " << e.what() << std::endl;
-        return false;
+        return std::nullopt;
     }
 
-    if (!j.contains("inputs")) return true;
+    if (!j.contains("inputs")) return out;
     for (const auto& entry : j["inputs"]) {
         std::string bin = entry.value("bin_file", "");
         std::string ids = entry.value("ids_file", "");
         if (bin.empty() || ids.empty()) continue;
-        fs::path bin_path = fs::path(bin).is_absolute() ? fs::path(bin) : dir / bin;
-        fs::path ids_path = fs::path(ids).is_absolute() ? fs::path(ids) : dir / ids;
-        if (!fs::exists(bin_path) || !fs::exists(ids_path)) {
-            std::cerr << "[fhetch_sim] input " << entry.value("name", bin)
+        SourceInput input;
+        input.name = entry.value("name", bin);
+        input.bin = fs::path(bin).is_absolute() ? fs::path(bin) : dir / bin;
+        input.ids = fs::path(ids).is_absolute() ? fs::path(ids) : dir / ids;
+        input.instance_of = entry.value("instance_of", std::string());
+        out.push_back(std::move(input));
+    }
+    return out;
+}
+
+bool load_source_inputs(const fs::path& dir, const std::string& prog, const PolySink& sink) {
+    auto inputs = list_source_inputs(dir, prog);
+    if (!inputs) return false;
+    for (const auto& input : *inputs) {
+        if (!fs::exists(input.bin) || !fs::exists(input.ids)) {
+            std::cerr << "[fhetch_sim] input " << input.name
                       << " references a missing .bin/.ids under " << dir << std::endl;
             return false;
         }
-        auto addr_ids = read_ids(ids_path);
-        if (!load_input_bin(bin_path, addr_ids, sink)) return false;
+        if (!load_input_bin(input.bin, read_ids(input.ids), sink)) return false;
     }
     return true;
 }
