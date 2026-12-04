@@ -17,8 +17,11 @@
 //                      the second "adder", which would be recorded as "adder_1"
 //   clash-after        tags "adder" twice, then "adder_1": refused likewise
 // --retag-adder-once tags only the first adder on a cached replay (stacked).
+// --mult-after-replay makes a relinearization key before replay() and squares
+// the result after it, so a replay that dropped the eval keys fails.
 //
 // Usage: ./plaintext_add_server [key_dir] [--mode MODE] [--retag-adder-once]
+//                               [--mult-after-replay]
 
 #include "openfhe.h"
 #include "niobium/compiler.h"
@@ -29,6 +32,7 @@
 #include "scheme/ckksrns/ckksrns-ser.h"
 
 #include <cstddef>
+#include <exception>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -47,6 +51,7 @@ int main(int argc, char* argv[]) {
     std::string keyDir = "plaintext_add_keys";
     std::string mode;
     bool retag_adder_once = false;
+    bool mult_after_replay = false;
     bool have_key_dir = false;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -54,6 +59,8 @@ int main(int argc, char* argv[]) {
             mode = argv[++i];
         } else if (arg == "--retag-adder-once") {
             retag_adder_once = true;
+        } else if (arg == "--mult-after-replay") {
+            mult_after_replay = true;
         } else if (arg.find("--") != 0 && !have_key_dir) {
             keyDir = arg;
             have_key_dir = true;
@@ -77,6 +84,13 @@ int main(int argc, char* argv[]) {
     CryptoContext<DCRTPoly> cc;
     if (!Serial::DeserializeFromFile(keyDir + "/cc.bin", cc, SerType::BINARY))
         throw std::runtime_error("Failed to load crypto context");
+
+    if (mult_after_replay) {
+        PrivateKey<DCRTPoly> sk;
+        if (!Serial::DeserializeFromFile(keyDir + "/sk.bin", sk, SerType::BINARY))
+            throw std::runtime_error("Failed to load secret key");
+        cc->EvalMultKeyGen(sk);
+    }
 
     usint ringDim = cc->GetRingDimension();
     std::cout << "Ring dimension: " << ringDim << std::endl;
@@ -159,5 +173,15 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     std::cout << "Result ciphertext written to " << keyDir << "/ct_result.bin" << std::endl;
+
+    if (mult_after_replay) {
+        try {
+            auto squared = cc->EvalMult(ct_result, ct_result);
+            std::cout << "[MULT] EvalMult after replay ok (level " << squared->GetLevel() << ")" << std::endl;
+        } catch (const std::exception& e) {
+            std::cerr << "[ERROR] EvalMult after replay: " << e.what() << std::endl;
+            return 1;
+        }
+    }
     return 0;
 }
