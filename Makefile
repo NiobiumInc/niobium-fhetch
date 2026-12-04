@@ -397,6 +397,52 @@ test-roundtrip-plaintext-add-release: build-release ## Full roundtrip for plaint
 	@echo "=== Plaintext-Add secondary decrypt ==="
 	$(BUILD_DIR)/tests/plaintext_add_decrypt plaintext_add_keys ct_result_secondary.bin
 
+# Repeated tags of one input name (tests/plaintext_add/server.cpp --mode). Per
+# mode: record, a cached replay in a new process (replayed from disk by
+# fhetch_sim), and fhetch_sim --project run directly; then a cached replay that
+# re-tags only one of the two "adder" tags, which warns and replays the other
+# from the recording; then the two name clashes tag_input refuses.
+PLAINTEXT_ADD_MODES = stacked stacked-untagged
+PLAINTEXT_ADD_DIR = plaintext_add_server_workload_ckks_plaintext_add_mode_
+
+test-roundtrip-plaintext-add-modes-release: build-release ## Repeated tags of one input: record, cached replay, disk replay (Release)
+	$(call set-build-config,Release,build)
+	@rm -rf plaintext_add_keys plaintext_add_server_*
+	$(BUILD_DIR)/tests/plaintext_add_client plaintext_add_keys $(TEST_RING_DIM)
+	@set -e; for mode in $(PLAINTEXT_ADD_MODES); do \
+	  dir=$(PLAINTEXT_ADD_DIR)$$mode; log=plaintext_add_keys/server_$$mode.log; \
+	  echo "=== Plaintext-Add $$mode: record ==="; \
+	  $(BUILD_DIR)/tests/plaintext_add_server plaintext_add_keys --no-ring-dim-check --mode $$mode; \
+	  $(BUILD_DIR)/tests/plaintext_add_decrypt plaintext_add_keys ct_result.bin --mode $$mode; \
+	  echo "=== Plaintext-Add $$mode: cached replay in a new process ==="; \
+	  rm -f plaintext_add_keys/ct_result.bin; \
+	  $(BUILD_DIR)/tests/plaintext_add_server plaintext_add_keys --no-ring-dim-check --mode $$mode > $$log 2>&1 \
+	    || { cat $$log; exit 1; }; \
+	  if grep -q "Recording plaintext-add" $$log; then cat $$log; echo "[FAIL] $$mode re-recorded"; exit 1; fi; \
+	  grep -q "replay_project complete" $$log \
+	    || { cat $$log; echo "[FAIL] $$mode did not replay from disk"; exit 1; }; \
+	  $(BUILD_DIR)/tests/plaintext_add_decrypt plaintext_add_keys ct_result.bin --mode $$mode; \
+	  echo "=== Plaintext-Add $$mode: disk replay (fhetch_sim --project) ==="; \
+	  rm -rf $$dir/serialized_probes; \
+	  $(BUILD_DIR)/fhetch_sim --project $$dir; \
+	  $(BUILD_DIR)/tests/plaintext_add_decrypt plaintext_add_keys ../$$dir/serialized_probes/output_cipher.ct --mode $$mode; \
+	done
+	@echo "=== Plaintext-Add stacked: cached replay re-tagging one of two adders ==="
+	@rm -f plaintext_add_keys/ct_result.bin
+	@log=plaintext_add_keys/server_retag_once.log; \
+	 $(BUILD_DIR)/tests/plaintext_add_server plaintext_add_keys --no-ring-dim-check --mode stacked --retag-adder-once > $$log 2>&1 \
+	   || { cat $$log; exit 1; }; \
+	 grep -F "'adder' recorded 2 time(s) but tagged 1 time(s)" $$log \
+	   || { cat $$log; echo "[FAIL] no partial re-tag warning"; exit 1; }
+	$(BUILD_DIR)/tests/plaintext_add_decrypt plaintext_add_keys ct_result.bin --mode stacked
+	@set -e; for mode in clash-before clash-after; do \
+	  echo "=== Plaintext-Add $$mode: tag_input refuses the clashing name ==="; \
+	  log=plaintext_add_keys/server_$$mode.log; \
+	  if $(BUILD_DIR)/tests/plaintext_add_server plaintext_add_keys --no-ring-dim-check --mode $$mode > $$log 2>&1; then \
+	    cat $$log; echo "[FAIL] $$mode accepted"; exit 1; fi; \
+	  grep -F "[REFUSED] tag_input:" $$log || { cat $$log; echo "[FAIL] $$mode not refused by tag_input"; exit 1; }; \
+	done
+
 test-roundtrip-release: test-roundtrip-simple-ops-release test-roundtrip-bootstrap-release test-roundtrip-plaintext-add-release ## Full roundtrip sweep: simple_ops + bootstrap + plaintext-add
 
 test-ntt-omega-release: build-release ## Caller-chosen NTT roots: record, validate, serialize, re-drive, simulate (Release)
@@ -443,6 +489,7 @@ test-release: \
     test-roundtrip-simple-ops-release \
     test-roundtrip-trace-format-release \
     test-roundtrip-plaintext-add-release \
+    test-roundtrip-plaintext-add-modes-release \
     test-ntt-omega-release \
     test-replay-out-release \
     test-fhetch-core-release \
