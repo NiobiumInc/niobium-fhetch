@@ -13,6 +13,7 @@
 #include "niobium/fhetch_recording.h"
 #include "niobium/trace_writer.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
@@ -177,6 +178,28 @@ static std::vector<ProbeEntry>& probe_registry() {
 static std::vector<InputEntry>& input_registry() {
     static std::vector<InputEntry> registry;
     return registry;
+}
+
+// One entry per tag_label / tag_output_metadata call (fhetch_recording.h).
+static std::vector<recording::LabelledPolynomial>& label_registry() {
+    static std::vector<recording::LabelledPolynomial> registry;
+    return registry;
+}
+
+static std::vector<recording::LabelledOutputMetadata>& output_metadata_registry() {
+    static std::vector<recording::LabelledOutputMetadata> registry;
+    return registry;
+}
+
+// Prime -> the roots its recorded transforms use, each once (fhetch_recording.h).
+static recording::TransformRoots& transform_root_registry() {
+    static recording::TransformRoots registry;
+    return registry;
+}
+
+static void note_transform_root(uint64_t q, std::optional<uint64_t> omega) {
+    auto& roots = transform_root_registry()[q];
+    if (std::find(roots.begin(), roots.end(), omega) == roots.end()) roots.push_back(omega);
 }
 
 // Bumped whenever the registries are reset, so a recorder that copies them
@@ -526,11 +549,37 @@ void reset_for_epoch() {
     next_address_.store(0, std::memory_order_relaxed);
     input_registry().clear();
     probe_registry().clear();
+    label_registry().clear();
+    output_metadata_registry().clear();
+    transform_root_registry().clear();
     // next_address_ rolls back to 0, so the prior epoch's entries would
     // shadow this epoch's first-write-wins inserts.
     address_modulus_map().clear();
     // Fresh registries need a fresh copy by the recorder.
     ++registry_generation_;
+}
+
+// ============================================================================
+// BINDING LABELS
+// ============================================================================
+
+// The label itself, and the object's shape, are the recorder's to check when
+// it writes the record: these are what only the call can show.
+void tag_label(const std::string& label, std::size_t big_poly, const MRP& m, const std::vector<uint64_t>& roots) {
+    if (!m.is_valid()) throw std::invalid_argument("tag_label(" + label + "): the MRP is invalid");
+    const auto& base = m.base();
+    if (base.empty()) throw std::invalid_argument("tag_label(" + label + "): the MRP has no primes");
+    if (roots.size() != base.size())
+        throw std::invalid_argument("tag_label(" + label + "): " + std::to_string(roots.size()) + " roots for " +
+                                    std::to_string(base.size()) + " primes");
+    const auto missing = std::find_if(base.begin(), base.end(), [&](uint64_t q) { return !m[q].is_valid(); });
+    if (missing != base.end())
+        throw std::invalid_argument("tag_label(" + label + "): no residue for prime " + std::to_string(*missing));
+    label_registry().push_back({label, big_poly, m, roots});
+}
+
+void tag_output_metadata(const std::string& label, double scaling_factor, uint32_t scale_degree, uint32_t slots) {
+    output_metadata_registry().push_back({label, scaling_factor, scale_degree, slots});
 }
 
 // ============================================================================
@@ -700,6 +749,7 @@ static Polynomial record_ntt(FhOpcode op, const Polynomial& a, uint64_t q,
     auto result = make_result(a, op == FH_SR_NTT ? Format::Evaluation : Format::Coefficient);
     remember_modulus(a.impl()->address, q);
     remember_modulus(result.impl()->address, q);
+    note_transform_root(q, omega);
     emit_ntt(op, result.impl()->address, a.impl()->address, q, omega);
     return result;
 }
@@ -1528,6 +1578,9 @@ namespace niobium::fhetch::recording {
 
 const std::vector<TaggedEntry>& tagged_inputs() { return input_registry(); }
 const std::vector<TaggedEntry>& tagged_outputs() { return probe_registry(); }
+const std::vector<LabelledPolynomial>& labelled_polynomials() { return label_registry(); }
+const std::vector<LabelledOutputMetadata>& labelled_output_metadata() { return output_metadata_registry(); }
+const TransformRoots& transform_roots() { return transform_root_registry(); }
 
 namespace {
 

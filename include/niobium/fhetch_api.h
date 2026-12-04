@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <initializer_list>
@@ -416,9 +417,37 @@ void tag_input(const std::string& name, const MRPArray& arr);
 /// Mark all elements of an MRP array as named outputs.
 void tag_output(const std::string& name, const MRPArray& arr);
 
+// ============================================================================
+//  BINDING LABELS
+// ============================================================================
+// Name the objects a third party uploads or receives (inputs, keys, outputs)
+// in the program's binding record and output metadata (docs/BINDING_RECORD.md),
+// so a run can take them by label. The producer, which knows what each tagged
+// polynomial is, gives the labels; the recorder writes both files at stop().
+// A record the recorder cannot write whole (an invalid label, a big polynomial
+// given twice or left out, a prime at two roots or at another root than the
+// trace transforms it at, residues of another ring dimension) leaves the program without either file, with a warning: the
+// program records and runs, but takes no uploads.
+
+/// Name the residues of `m` as big polynomial `big_poly` of the object
+/// `label`, whose prefix gives its kind (`input:`, `output:`, `key:` or `const:`).
+/// `roots[i]` is the primitive 2N-th root of unity of `m.base()[i]` that the
+/// program's transforms use: the one its sr_ntt / sr_intt calls name, or the
+/// minimal one where they name none. For a prime the trace never transforms
+/// only the producer knows it. Each big polynomial of an object is named once,
+/// all of them before stop(); like tag_input, a name lasts until the next
+/// reset_for_epoch(). Throws std::invalid_argument when `m` is invalid or
+/// `roots` does not give one root per prime of its base.
+void tag_label(const std::string& label, std::size_t big_poly, const MRP& m, const std::vector<uint64_t>& roots);
+
+/// How the output `label` is decoded: the scale its message is encoded at,
+/// the power of that scale it carries, and its slot count, for the program's
+/// output metadata. Named once per output; lasts as long as tag_label.
+void tag_output_metadata(const std::string& label, double scaling_factor, uint32_t scale_degree, uint32_t slots);
+
 /// Reset FHETCH state for a new epoch.
-/// Clears input/output registries, resets address allocator to 0,
-/// and invalidates the replay output cache.
+/// Clears input/output registries and binding labels, resets address
+/// allocator to 0, and invalidates the replay output cache.
 void reset_for_epoch();
 
 /// Get the ring dimension from the first registered input (0 if none).

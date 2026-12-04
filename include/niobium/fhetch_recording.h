@@ -31,6 +31,7 @@
 #include "niobium/compiler.h"
 #include "niobium/fhetch_api.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -55,6 +56,35 @@ struct TaggedEntry {
 /// The tagged inputs and outputs, in tagging order. Cleared by reset_for_epoch().
 const std::vector<TaggedEntry>& tagged_inputs();
 const std::vector<TaggedEntry>& tagged_outputs();
+
+/// One tag_label call: big polynomial `big_poly` of the object `label`, whose
+/// residues are `value`'s, `roots[i]` the root of unity of `value.base()[i]`.
+struct LabelledPolynomial {
+    std::string label;
+    std::size_t big_poly;
+    MRP value;
+    std::vector<std::uint64_t> roots;
+};
+
+/// One tag_output_metadata call.
+struct LabelledOutputMetadata {
+    std::string label;
+    double scaling_factor;
+    std::uint32_t scale_degree;
+    std::uint32_t slots;
+};
+
+/// The binding labels, in call order. Cleared by reset_for_epoch(), and
+/// copied with the tagged entries (registry_generation()).
+const std::vector<LabelledPolynomial>& labelled_polynomials();
+const std::vector<LabelledOutputMetadata>& labelled_output_metadata();
+
+/// Prime -> the roots its recorded transforms (sr_ntt, sr_intt and their MRP
+/// forms) use, each once: a caller-chosen root, or nullopt for a transform
+/// that chose none, which the consumer runs at the minimal primitive 2N-th
+/// root of unity. Cleared by reset_for_epoch().
+using TransformRoots = std::unordered_map<std::uint64_t, std::vector<std::optional<std::uint64_t>>>;
+const TransformRoots& transform_roots();
 
 /// One residue of a tagged entry.
 struct TaggedResidue {

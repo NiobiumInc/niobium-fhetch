@@ -168,3 +168,9 @@ add_executable(binding_capture_test binding_capture/test.cpp)
 target_link_libraries(binding_capture_test PRIVATE niobium_fhetch)
 target_include_directories(binding_capture_test PRIVATE "${CMAKE_SOURCE_DIR}/src" ${JSON_INCLUDE_DIR})
 set_openfhe_rpath(binding_capture_test)
+
+# A producer on the IR builder alone names its objects (tag_label).
+add_executable(binding_labels_test binding_labels/test.cpp)
+target_link_libraries(binding_labels_test PRIVATE niobium_fhetch)
+target_include_directories(binding_labels_test PRIVATE ${JSON_INCLUDE_DIR})
+set_openfhe_rpath(binding_labels_test)

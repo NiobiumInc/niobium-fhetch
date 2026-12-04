@@ -9,9 +9,8 @@
 
 /**
  * @file binding_capture.cpp
- * @brief The recorder's binding record and output metadata capture, and
- *        writing it (binding_capture.h, binding_files.h,
- *        docs/BINDING_RECORD.md).
+ * @brief The recorder's binding record and output metadata capture from
+ *        OpenFHE objects (binding_capture.h, docs/BINDING_RECORD.md).
  */
 #include "binding_capture.h"
 
@@ -21,15 +20,11 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <exception>
-#include <filesystem>
-#include <iostream>
 #include <optional>
 #include <memory>
 #include <set>
 #include <stdexcept>
 #include <string>
-#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -41,51 +36,25 @@ namespace {
 using binding::Kind;
 using lbcrypto::DCRTPoly;
 
-void warn(const std::string& what) {
-    std::cout << "[NIOBIUM] WARNING: binding record: " << what << std::endl;
-}
-
-// What a failed capture costs the program, said with every warning of one.
-constexpr const char* kNoUploads =
-    "; the program gets no binding record or output metadata, so it will not accept uploads";
-
-// Runs a capture step on a capture that has not failed. A failure warns and
-// fails the capture, which then writes no binding files: it never fails the
-// recording.
-template <class F>
-void guarded(const char* what, F&& step) {
-    auto& capture = binding_capture();
-    if (capture.failed) return;
-    try {
-        std::forward<F>(step)(capture);
-    } catch (const std::exception& e) {
-        warn(std::string(what) + ": " + e.what() + kNoUploads);
-        capture.failed = true;
-    }
-}
-
 // ring_dim, then Q's primes followed by P's, each with the root of unity its
-// NTT uses, taken once from the program's crypto context.
+// NTT uses, taken once from the program's crypto context: an object under
+// another context's primes then fails add_object.
 void set_params(BindingCapture& capture, const lbcrypto::CryptoContext<DCRTPoly>& cc) {
     if (capture.record.ring_dim != 0) return;
     const auto rns = std::dynamic_pointer_cast<lbcrypto::CryptoParametersRNS>(cc->GetCryptoParameters());
     if (!rns) throw std::runtime_error("only RNS schemes are supported");
-    binding::BindingRecord record;
-    record.ring_dim = cc->GetRingDimension();
+    std::vector<std::uint64_t> moduli;
+    std::vector<std::uint64_t> roots;
     const auto add_towers = [&](const std::shared_ptr<lbcrypto::ILDCRTParams<lbcrypto::BigInteger>>& params) {
         if (!params) return;
         for (const auto& tower : params->GetParams()) {
-            record.moduli.push_back(tower->GetModulus().ConvertToInt());
-            record.roots.push_back(tower->GetRootOfUnity().ConvertToInt());
+            moduli.push_back(tower->GetModulus().ConvertToInt());
+            roots.push_back(tower->GetRootOfUnity().ConvertToInt());
         }
     };
     add_towers(cc->GetElementParams());
     add_towers(rns->GetParamsP());
-    if (record.moduli.size() > UINT16_MAX) throw std::runtime_error("more than 65535 moduli");
-    std::unordered_map<std::uint64_t, std::uint16_t> index;
-    for (std::size_t k = 0; k < record.moduli.size(); ++k) index.emplace(record.moduli[k], static_cast<std::uint16_t>(k));
-    capture.record = std::move(record);
-    capture.modulus_index = std::move(index);
+    add_moduli(capture, cc->GetRingDimension(), moduli, roots);
 }
 
 // Records `label`, of `big_polys` big polynomials, from the towers the walk
@@ -110,7 +79,7 @@ void add_object(BindingCapture& capture, const std::string& label, Kind kind, st
 
 void capture_binding_input(const std::string& name, const lbcrypto::Ciphertext<DCRTPoly>& ct,
                            const ObjectTowers& towers) {
-    guarded("input", [&](BindingCapture& capture) {
+    capture_step("input", [&](BindingCapture& capture) {
         set_params(capture, ct->GetCryptoContext());
         // The client is whoever encrypted the inputs: its keys are the ones to bind.
         if (capture.key_tag.empty()) capture.key_tag = ct->GetKeyTag();
@@ -120,7 +89,7 @@ void capture_binding_input(const std::string& name, const lbcrypto::Ciphertext<D
 
 void capture_binding_output(const std::string& name, const lbcrypto::Ciphertext<DCRTPoly>& ct,
                             const ObjectTowers& towers) {
-    guarded("output", [&](BindingCapture& capture) {
+    capture_step("output", [&](BindingCapture& capture) {
         set_params(capture, ct->GetCryptoContext());
         const auto label = binding::make_label(Kind::Output, name);
         add_object(capture, label, Kind::Output, ct->GetElements().size(), towers);
@@ -132,7 +101,7 @@ void capture_binding_output(const std::string& name, const lbcrypto::Ciphertext<
 
 std::optional<std::string> binding_key_tag() {
     std::optional<std::string> tag;
-    guarded("keys", [&](BindingCapture& capture) {
+    capture_step("keys", [&](BindingCapture& capture) {
         if (!capture.key_tag.empty()) {
             tag = capture.key_tag;
             return;
@@ -150,41 +119,12 @@ std::optional<std::string> binding_key_tag() {
 
 void capture_binding_key(const lbcrypto::CryptoContext<DCRTPoly>& cc, const std::string& label,
                          const lbcrypto::EvalKey<DCRTPoly>& key, const ObjectTowers& towers) {
-    guarded("keys", [&](BindingCapture& capture) {
+    capture_step("keys", [&](BindingCapture& capture) {
         set_params(capture, cc);
         const auto digits = key->GetBVector().size();
         if (key->GetAVector().size() != digits) throw std::runtime_error(label + " has unequal A and B digit counts");
         add_object(capture, label, Kind::Key, 2 * digits, towers);
     });
-}
-
-BindingFiles write_binding_files(const BindingCapture& capture, const std::filesystem::path& dir,
-                                 const std::string& prog) {
-    const auto record_path = dir / (prog + ".nbbr");
-    const auto metadata_path = dir / (prog + ".nbom");
-    const auto remove_both = [&] {
-        std::error_code ec;
-        std::filesystem::remove(record_path, ec);  // best effort
-        std::filesystem::remove(metadata_path, ec);
-    };
-    remove_both();
-    if (capture.failed) return {};
-    BindingFiles out;
-    try {
-        if (!capture.record.objects.empty()) {
-            capture.record.write(record_path);
-            out.binding_record = record_path.filename().string();
-        }
-        if (!capture.metadata.entries.empty()) {
-            capture.metadata.write(metadata_path);
-            out.output_metadata = metadata_path.filename().string();
-        }
-    } catch (const std::exception& e) {
-        warn(std::string("write: ") + e.what() + kNoUploads);
-        remove_both();
-        return {};
-    }
-    return out;
 }
 
 }  // namespace niobium::detail
