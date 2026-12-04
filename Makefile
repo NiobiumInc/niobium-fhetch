@@ -401,7 +401,10 @@ test-roundtrip-plaintext-add-release: build-release ## Full roundtrip for plaint
 # mode: record, a cached replay in a new process (replayed from disk by
 # fhetch_sim), and fhetch_sim --project run directly; then a cached replay that
 # re-tags only one of the two "adder" tags, which warns and replays the other
-# from the recording; then the two name clashes tag_input refuses.
+# from the recording; then the two name clashes tag_input refuses. The cached
+# replays run without NBCC_FHETCH_SIM, so the library finds the fhetch_sim
+# beside it, and square the result after replay(), so the eval keys survive it;
+# one more names NBCC_FHETCH_SIM when the fhetch_sim it gives does not exist.
 PLAINTEXT_ADD_MODES = stacked stacked-untagged
 PLAINTEXT_ADD_DIR = plaintext_add_server_workload_ckks_plaintext_add_mode_
 
@@ -416,11 +419,15 @@ test-roundtrip-plaintext-add-modes-release: build-release ## Repeated tags of on
 	  $(BUILD_DIR)/tests/plaintext_add_decrypt plaintext_add_keys ct_result.bin --mode $$mode; \
 	  echo "=== Plaintext-Add $$mode: cached replay in a new process ==="; \
 	  rm -f plaintext_add_keys/ct_result.bin; \
-	  $(BUILD_DIR)/tests/plaintext_add_server plaintext_add_keys --no-ring-dim-check --mode $$mode > $$log 2>&1 \
-	    || { cat $$log; exit 1; }; \
+	  env -u NBCC_FHETCH_SIM $(BUILD_DIR)/tests/plaintext_add_server plaintext_add_keys --no-ring-dim-check \
+	    --mode $$mode --mult-after-replay > $$log 2>&1 || { cat $$log; exit 1; }; \
 	  if grep -q "Recording plaintext-add" $$log; then cat $$log; echo "[FAIL] $$mode re-recorded"; exit 1; fi; \
 	  grep -q "replay_project complete" $$log \
 	    || { cat $$log; echo "[FAIL] $$mode did not replay from disk"; exit 1; }; \
+	  grep -qF "via: $$(realpath $(BUILD_DIR)/fhetch_sim) " $$log \
+	    || { cat $$log; echo "[FAIL] $$mode did not find the fhetch_sim beside the library"; exit 1; }; \
+	  grep -q "EvalMult after replay ok" $$log \
+	    || { cat $$log; echo "[FAIL] $$mode lost the eval keys"; exit 1; }; \
 	  $(BUILD_DIR)/tests/plaintext_add_decrypt plaintext_add_keys ct_result.bin --mode $$mode; \
 	  echo "=== Plaintext-Add $$mode: disk replay (fhetch_sim --project) ==="; \
 	  rm -rf $$dir/serialized_probes; \
@@ -435,6 +442,12 @@ test-roundtrip-plaintext-add-modes-release: build-release ## Repeated tags of on
 	 grep -F "'adder' recorded 2 time(s) but tagged 1 time(s)" $$log \
 	   || { cat $$log; echo "[FAIL] no partial re-tag warning"; exit 1; }
 	$(BUILD_DIR)/tests/plaintext_add_decrypt plaintext_add_keys ct_result.bin --mode stacked
+	@echo "=== Plaintext-Add stacked: cached replay with NBCC_FHETCH_SIM naming no binary ==="
+	@log=plaintext_add_keys/server_no_sim.log; \
+	 if NBCC_FHETCH_SIM=$(CURDIR)/no-such-fhetch_sim $(BUILD_DIR)/tests/plaintext_add_server plaintext_add_keys \
+	      --no-ring-dim-check --mode stacked > $$log 2>&1; then \
+	   cat $$log; echo "[FAIL] replay succeeded without a fhetch_sim"; exit 1; fi; \
+	 grep -F "set NBCC_FHETCH_SIM" $$log || { cat $$log; echo "[FAIL] the error does not name NBCC_FHETCH_SIM"; exit 1; }
 	@set -e; for mode in clash-before clash-after; do \
 	  echo "=== Plaintext-Add $$mode: tag_input refuses the clashing name ==="; \
 	  log=plaintext_add_keys/server_$$mode.log; \
