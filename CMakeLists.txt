@@ -230,7 +230,8 @@ endforeach()
 # Enable OPENFHE_CPROBES so the instrumented branch activates probes
 target_compile_definitions(niobium_fhetch PUBLIC OPENFHE_CPROBES)
 
-target_link_libraries(niobium_fhetch PRIVATE Threads::Threads)
+# dladdr (locate_fhetch_sim, compiler.cpp): libdl before glibc 2.34.
+target_link_libraries(niobium_fhetch PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
 
 target_link_directories(niobium_fhetch
     PUBLIC $<BUILD_INTERFACE:${OPENFHE_LIBRARY_PATH}>)
