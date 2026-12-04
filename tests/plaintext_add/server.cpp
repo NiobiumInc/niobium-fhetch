@@ -8,7 +8,17 @@
 // EvalAdd(ciphertext, plaintext) operation as a FHETCH instruction trace.
 // The trace is then replayed through the FHETCH simulator.
 //
-// Usage: ./plaintext_add_server [key_dir]
+// --mode adds plaintexts tagged under one name, "adder", so the recording
+// holds repeated tags of it (adder, adder_1):
+//   stacked            two adders of 1, tagged on every run
+//   stacked-untagged   adders of 2 and 3, tagged only on the recording run, so
+//                      a cached replay in a new process reads them from disk
+//   clash-before       tags "adder_1", then "adder" twice: tag_input refuses
+//                      the second "adder", which would be recorded as "adder_1"
+//   clash-after        tags "adder" twice, then "adder_1": refused likewise
+// --retag-adder-once tags only the first adder on a cached replay (stacked).
+//
+// Usage: ./plaintext_add_server [key_dir] [--mode MODE] [--retag-adder-once]
 
 #include "openfhe.h"
 #include "niobium/compiler.h"
@@ -17,6 +27,12 @@
 #include "cryptocontext-ser.h"
 #include "key/key-ser.h"
 #include "scheme/ckksrns/ckksrns-ser.h"
+
+#include <cstddef>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 using namespace lbcrypto;
 
@@ -28,18 +44,31 @@ int main(int argc, char* argv[]) {
         "CKKS plaintext+ciphertext add — FHETCH trace recording + replay");
     niobium::compiler().set_build_info(__FILE__, __LINE__, __TIMESTAMP__);
 
-    niobium::Compiler::CacheParameters params;
-    params.push_back({"workload", "ckks_plaintext_add"});
-    niobium::compiler().cache_parameters(params);
-
     std::string keyDir = "plaintext_add_keys";
+    std::string mode;
+    bool retag_adder_once = false;
+    bool have_key_dir = false;
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
-        if (arg.find("--") != 0) {
+        if (arg == "--mode" && i + 1 < argc) {
+            mode = argv[++i];
+        } else if (arg == "--retag-adder-once") {
+            retag_adder_once = true;
+        } else if (arg.find("--") != 0 && !have_key_dir) {
             keyDir = arg;
-            break;
+            have_key_dir = true;
         }
     }
+    const bool clash = mode == "clash-before" || mode == "clash-after";
+    if (!mode.empty() && mode != "stacked" && mode != "stacked-untagged" && !clash) {
+        std::cerr << "[ERROR] unknown --mode " << mode << std::endl;
+        return 1;
+    }
+
+    niobium::Compiler::CacheParameters params;
+    params.emplace_back("workload", "ckks_plaintext_add");
+    if (!mode.empty()) params.emplace_back("mode", mode);
+    niobium::compiler().cache_parameters(params);
 
     std::cout << "=== CKKS Plaintext-Add — Server ===" << std::endl;
     std::cout << "Loading keys from: " << keyDir << std::endl;
@@ -64,16 +93,49 @@ int main(int argc, char* argv[]) {
                                   6.0, 7.0, 8.0, 9.0, 10.0};
     Plaintext pt = cc->MakeCKKSPackedPlaintext(values);
 
+    // ---- Adders for --mode, all tagged as "adder" ----
+    std::vector<double> adder_values;
+    if (mode == "stacked" || clash) adder_values = {1.0, 1.0};
+    if (mode == "stacked-untagged") adder_values = {2.0, 3.0};
+    std::vector<Plaintext> adders;
+    adders.reserve(adder_values.size());
+    for (double a : adder_values)
+        adders.push_back(cc->MakeCKKSPackedPlaintext(std::vector<double>(values.size(), a)));
+
     // ---- Capture crypto context and tag inputs ----
     niobium::compiler().capture_crypto_context(cc);
     niobium::compiler().tag_input("input_cipher", ciph);
     niobium::compiler().tag_input("input_plaintext", pt);
 
-    if (!niobium::compiler().is_cache_valid()) {
+    if (clash) {
+        try {
+            if (mode == "clash-before") niobium::compiler().tag_input("adder_1", adders[0]);
+            niobium::compiler().tag_input("adder", adders[0]);
+            niobium::compiler().tag_input("adder", adders[1]);
+            if (mode == "clash-after") niobium::compiler().tag_input("adder_1", adders[0]);
+        } catch (const std::invalid_argument& e) {
+            std::cerr << "[REFUSED] " << e.what() << std::endl;
+            return 1;
+        }
+        std::cerr << "[ERROR] tag_input accepted a clashing name" << std::endl;
+        return 1;
+    }
+
+    const bool cached = niobium::compiler().is_cache_valid();
+    if (mode == "stacked") {
+        const size_t tags = cached && retag_adder_once ? 1 : adders.size();
+        for (size_t i = 0; i < tags; ++i) niobium::compiler().tag_input("adder", adders[i]);
+    }
+
+    if (!cached) {
+        if (mode == "stacked-untagged")
+            for (auto& adder : adders) niobium::compiler().tag_input("adder", adder);
+
         std::cout << "\n--- Recording plaintext-add ---" << std::endl;
         niobium::compiler().start();
 
         auto ciphertextAfter = cc->EvalAdd(ciph, pt);
+        for (auto& adder : adders) ciphertextAfter = cc->EvalAdd(ciphertextAfter, adder);
 
         niobium::compiler().probe("output_cipher", ciphertextAfter);
         niobium::compiler().stop();
