@@ -23,10 +23,13 @@
 #include <utility>
 #include <nlohmann/json.hpp>
 
+#include <dlfcn.h>
 #include <spawn.h>
 #include <string>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <system_error>
+#include <unistd.h>
 #include <vector>
 
 // `environ` is POSIX-required globally but not declared by <unistd.h>
@@ -921,11 +924,17 @@ bool Compiler::replay() {
     // skipped, nor what the recording captured at stop() (the bootstrap
     // precompute). Replay the project from disk instead, as the cooperative
     // path does; an input tagged again was written to its files when tagged.
+    // Unlike the cooperative path, the program may keep computing after
+    // replay(), so only the input copies are released: the eval keys stay.
     if (!impl_->stopped) {
         warn_partial_retags(get_program_directory(), impl_->full_program_name(),
                             impl_->input_tag_counts);
-        if (impl_->release_at_replay)
-            release_openfhe_data_for_replay();
+        if (impl_->release_at_replay) {
+            detail::release_inputs_for_replay();
+            std::cout << "[NIOBIUM] Released captured inputs ahead of replay; eval keys kept "
+                         "(release_openfhe_data_at_replay(false) to keep the inputs too)"
+                      << std::endl;
+        }
         if (const char* drv = std::getenv("NBCC_FHETCH_DRIVER"); drv != nullptr && *drv != '\0')
             return run_local_fhetch_driver();
         return replay_project("local", get_program_directory(), impl_->opt_level,
@@ -1185,6 +1194,25 @@ static std::string env_or(const char* name, const char* fallback) {
     return (v != nullptr && *v != '\0') ? std::string(v) : std::string(fallback);
 }
 
+// The fhetch_sim a "local" replay runs: NBCC_FHETCH_SIM if set and non-empty,
+// else the one beside this library (the same directory in a build tree,
+// ../bin in an install), else "fhetch_sim" for posix_spawnp's PATH lookup.
+static std::string locate_fhetch_sim() {
+    if (const char* v = std::getenv("NBCC_FHETCH_SIM"); v != nullptr && *v != '\0') return v;
+    static const char anchor = 0;  // any object of this library: dladdr names its file
+    Dl_info info{};
+    if (::dladdr(&anchor, &info) != 0 && info.dli_fname != nullptr) {
+        std::error_code ec;
+        const auto self = std::filesystem::canonical(info.dli_fname, ec);
+        if (!ec) {
+            const auto dir = self.parent_path();
+            for (const auto& candidate : {dir / "fhetch_sim", dir.parent_path() / "bin" / "fhetch_sim"})
+                if (::access(candidate.c_str(), X_OK) == 0) return candidate.string();
+        }
+    }
+    return "fhetch_sim";
+}
+
 // project_dir without a trailing directory separator. filename() is "" for
 // e.g. "/a/b/", since the separator makes the last path element empty.
 static std::filesystem::path without_trailing_separator(const std::filesystem::path& project_dir) {
@@ -1213,7 +1241,7 @@ bool Compiler::replay_project(const std::string& target, const std::filesystem::
     std::string exec;
     std::vector<std::string> args;
     if (target == "local") {
-        exec = env_or("NBCC_FHETCH_SIM", "fhetch_sim");
+        exec = locate_fhetch_sim();
         args = {exec, "--project=" + project.string()};
     } else {
         exec = env_or("NBCC_FHETCH_REPLAY", "nbcc_fhetch_replay");
@@ -1251,6 +1279,11 @@ bool Compiler::replay_project(const std::string& target, const std::filesystem::
     } else {
         std::cerr << "[NIOBIUM] posix_spawnp failed: errno=" << spawn_err
                   << std::endl;
+        if (target == "local")
+            std::cerr << "[NIOBIUM] could not start " << exec
+                      << ": set NBCC_FHETCH_SIM to the fhetch_sim binary, or install it beside "
+                         "libnbfhetch or on PATH"
+                      << std::endl;
     }
     if (rc != 0) {
         std::cerr << "[NIOBIUM] " << exec << " failed (exit " << rc
