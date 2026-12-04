@@ -66,6 +66,12 @@ void sync_fhetch_state_to_compiler();
 /// here.
 void save_dcrt_poly_as_input(const void* dcrt_poly_ptr);
 
+/// The name tag_input() records this tag of `input_name` under: the name
+/// itself the first time, then `<input_name>_1`, `<input_name>_2`, ... so
+/// each tag is its own input with its own files. Throws
+/// std::invalid_argument when the name is already another input's.
+std::string input_instance_name(const std::string& input_name);
+
 /// Iterate captured inputs, once per record (shape + addr_ids +
 /// per-residue values).
 void for_each_captured_input(const std::function<void(const CapturedInputRecord&)>& cb);
