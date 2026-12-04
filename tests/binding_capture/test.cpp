@@ -20,7 +20,9 @@
  *    the recorder addressed, in the Object layout's order (a key's big
  *    polynomial 2j is b_j, 2j + 1 is a_j);
  *  - every input limb is read by the trace and every output limb written;
- *  - the output metadata carries y's scaling factor, scale degree and slots.
+ *  - the output metadata carries y's scaling factor, scale degree and slots;
+ *  - a name tagged twice gives two objects, input:x for the first tag and
+ *    input:x_1 for the second, each with its own ciphertext's limbs.
  */
 #include "compiler_internal.h"
 #include "niobium/binding_record.h"
@@ -39,6 +41,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -282,6 +285,38 @@ int main() {
     check(warning.find("'input:query 1'") != std::string::npos &&
               warning.find("will not accept uploads") != std::string::npos,
           "and the warning names the label and says the program will not accept uploads");
+
+    // A name tagged twice: each tag is its own input (input:x, then input:x_1),
+    // so the second does not replace the first in the record.
+    compiler.reset();
+    compiler.set_program_info("binding_capture_repeat", "1.0", "one name tagged twice");
+    compiler.set_program_directory(dir / "repeat");
+    auto x2 = cc->Encrypt(kp.publicKey, cc->MakeCKKSPackedPlaintext(xs));
+    compiler.tag_input("x", x);
+    compiler.tag_input("x", x2);
+    compiler.start();
+    auto sum = cc->EvalAdd(x, x2);
+    compiler.probe("sum", sum);
+    compiler.stop();
+    {
+        const auto repeat_dir = compiler.get_program_directory();
+        const auto repeat = compiler.program_name();
+        const auto repeat_rec = binding::BindingRecord::read(repeat_dir / (repeat + ".nbbr"));
+        check(repeat_rec.objects.size() == 3, "a name tagged twice: 3 objects, input:x, input:x_1 and output:sum");
+        check_object(repeat_rec, "input:x", binding::Kind::Input, elements(x));
+        check_object(repeat_rec, "input:x_1", binding::Kind::Input, elements(x2));
+        const auto* first = repeat_rec.find("input:x");
+        const auto* second = repeat_rec.find("input:x_1");
+        bool disjoint = false;
+        if (first != nullptr && second != nullptr) {
+            const auto a = addresses(*first);
+            const auto b = addresses(*second);
+            std::vector<std::uint64_t> shared;
+            std::set_intersection(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(shared));
+            disjoint = !a.empty() && !b.empty() && shared.empty();
+        }
+        check(disjoint, "input:x and input:x_1 share no limb");
+    }
 
     std::filesystem::remove_all(dir);
     std::cout << g_passed << " passed, " << g_failed << " failed\n";
