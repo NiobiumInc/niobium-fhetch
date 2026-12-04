@@ -39,6 +39,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+#if defined(__GLIBC__)
+#include <malloc.h>  // malloc_trim
+#endif
 
 using DCRTPoly = lbcrypto::DCRTPoly;
 // Format is a top-level enum in OpenFHE (utils/inttypes.h), not namespaced.
@@ -416,19 +419,22 @@ void Compiler::tag_input<lbcrypto::Ciphertext<DCRTPoly>>(
     const std::string& input_name,
     lbcrypto::Ciphertext<DCRTPoly>& ct,
     std::optional<std::filesystem::path> file) {
+    // A repeated tag is its own input (detail::input_instance_name).
+    const std::string name = detail::input_instance_name(input_name);
+
     // Collect addr_ids and in-memory data
     std::vector<uint64_t> addr_ids;
     detail::ObjectTowers towers;
-    capture_ciphertext_polys(*this, input_name, ct, addr_ids, towers);
-    detail::capture_binding_input(input_name, ct, towers);
+    capture_ciphertext_polys(*this, name, ct, addr_ids, towers);
+    detail::capture_binding_input(name, ct, towers);
 
-    write_ciphertext_input_files(input_name, ct, addr_ids);
+    write_ciphertext_input_files(name, ct, addr_ids);
 
     // Record the on-disk source + mtime so a later cooperative replay can
     // detect (by mtime) whether this input changed and refresh only the
     // changed ones against the recorded addresses.
     if (file)
-        set_input_source(input_name, file->string());
+        set_input_source(name, file->string());
 
     // Store reference for re-extraction at replay() time. Skipped under input
     // streaming: g_stored_ciphertexts is only consumed by refresh_all_inputs()
@@ -575,6 +581,8 @@ void Compiler::tag_input<lbcrypto::Plaintext>(
     if (!pt) return;
     const auto& el = pt->GetElement<DCRTPoly>();
     const auto& towers = el.GetAllElements();
+    // A repeated tag is its own input (detail::input_instance_name).
+    const std::string name = detail::input_instance_name(input_name);
 
     std::vector<uint64_t> addr_ids;
     for (const auto& poly : towers) {
@@ -590,14 +598,14 @@ void Compiler::tag_input<lbcrypto::Plaintext>(
         const auto& vec = poly.GetValues();
         for (size_t i = 0; i < n; ++i) vals[i] = vec[i].ConvertToInt();
 
-        this->store_input_element(input_name, niobium::CapturedKind::SRP,
+        this->store_input_element(name, niobium::CapturedKind::SRP,
                                   /*starts_new_element=*/false,
                                   fhetch_addr, modulus, vals);
     }
 
-    write_plaintext_input_files(input_name, pt, addr_ids);
+    write_plaintext_input_files(name, pt, addr_ids);
 
-    std::cout << "[NIOBIUM] Tagged plaintext '" << input_name
+    std::cout << "[NIOBIUM] Tagged plaintext '" << name
               << "' (" << addr_ids.size() << " towers)" << std::endl;
 }
 
@@ -1129,6 +1137,11 @@ void niobium::Compiler::release_openfhe_data_for_replay() {
     lbcrypto::CryptoContextImpl<DCRTPoly>::ClearEvalAutomorphismKeys();
     lbcrypto::CryptoContextImpl<DCRTPoly>::ClearEvalSumKeys();
     clear_captured_inputs();
+#if defined(__GLIBC__)
+    // glibc keeps freed pages in the process; hand them back, or the replay
+    // worker runs on top of a parent still as large as before the release.
+    malloc_trim(0);
+#endif
     std::cout << "[NIOBIUM] Released OpenFHE eval keys + captured inputs ahead of "
                  "replay (release_openfhe_data_at_replay(false) to keep them)"
               << std::endl;
