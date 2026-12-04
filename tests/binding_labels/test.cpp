@@ -27,6 +27,9 @@
  *    use: the one they name, or for those that name none the minimal
  *    primitive 2N-th root (OpenFHE's RootOfUnity); a prime it never
  *    transforms keeps the label's;
+ *  - a label that gives a prime no root labels it at the minimal one, as a
+ *    transform that names none runs at it, whether the trace transforms the
+ *    prime or not; the trace transforming it at another root refuses it;
  *  - a label set the recorder cannot write whole (a root that is not a
  *    primitive 2N-th root of unity, or not the one the trace transforms the
  *    prime at, among them) records the program with neither file and a
@@ -107,8 +110,9 @@ const std::uint64_t kRoot3 = root_of(kQ3);
 
 const ModuliBase kQ{kQ1, kQ2};
 const ModuliBase kQP{kQ1, kQ2, kQ3};
-const std::vector<std::uint64_t> kRootsQ{kRoot1, kRoot2};
-const std::vector<std::uint64_t> kRootsQP{kRoot1, kRoot2, kRoot3};
+using Roots = std::vector<std::optional<std::uint64_t>>;
+const Roots kRootsQ{kRoot1, kRoot2};
+const Roots kRootsQP{kRoot1, kRoot2, kRoot3};
 
 // The root a transform of q1 that names none runs at.
 const std::uint64_t kMinimalRoot1 =
@@ -137,11 +141,11 @@ Program record_ops() {
     return p;
 }
 
-// Every label the program's objects take, q1 at `root1`, and y's output
-// metadata.
-void label_all(const Program& p, std::uint64_t root1 = kRoot1) {
-    const std::vector<std::uint64_t> q{root1, kRoot2};
-    const std::vector<std::uint64_t> qp{root1, kRoot2, kRoot3};
+// Every label the program's objects take, q1 at `root1` (none: the minimal
+// one), and y's output metadata.
+void label_all(const Program& p, std::optional<std::uint64_t> root1 = kRoot1) {
+    const Roots q{root1, kRoot2};
+    const Roots qp{root1, kRoot2, kRoot3};
     fhetch::tag_label("input:x", 0, p.c0, q);
     fhetch::tag_label("input:x", 1, p.c1, q);
     fhetch::tag_label("key:relin", 0, p.b0, qp);
@@ -253,7 +257,8 @@ void check_written(const std::filesystem::path& root) {
 
     const auto rec = binding::BindingRecord::read(r.dir / (r.prog + ".nbbr"));
     check(rec.ring_dim == kRingDim, "the ring dimension is the residues'");
-    check(rec.moduli == std::vector<std::uint64_t>{kQ1, kQ2, kQ3} && rec.roots == kRootsQP,
+    check(rec.moduli == std::vector<std::uint64_t>{kQ1, kQ2, kQ3} &&
+              rec.roots == std::vector<std::uint64_t>{kRoot1, kRoot2, kRoot3},
           "the moduli and roots are the labels', each prime once");
     check(rec.objects.size() == 3, "3 objects: input, key, output");
     check_object(rec, "input:x", binding::Kind::Input, {program.c0, program.c1});
@@ -323,13 +328,37 @@ void check_trace_roots(const std::filesystem::path& root) {
         if (!r.has_record()) std::cout << r.said;
     };
     written("named_root", [](const Program& p) {
-        fhetch::mr_ntt_with_roots(p.c0, kRootsQ);
+        fhetch::mr_ntt_with_roots(p.c0, {kRoot1, kRoot2});
         label_all(p);
     });
     written("default_root", [](const Program& p) {
         transform_q1(p, std::nullopt);
         label_all(p, kMinimalRoot1);
     });
+    // A label that gives q1 no root: the record holds the minimal one.
+    const auto at_default = [&](const std::string& name, const std::function<void(const Program&)>& ops) {
+        const auto r = record(root, name, [&](const Program& p) {
+            ops(p);
+            label_all(p, std::nullopt);
+        });
+        bool minimal = false;
+        if (r.has_record()) {
+            const auto rec = binding::BindingRecord::read(r.dir / (r.prog + ".nbbr"));
+            minimal = !rec.roots.empty() && rec.moduli.front() == kQ1 && rec.roots.front() == kMinimalRoot1 &&
+                      rec.roots.at(1) == kRoot2;
+        }
+        check(r.has_record() && r.has_metadata() && minimal, name + ": writes both files, q1 at the minimal root");
+        if (!r.has_record()) std::cout << r.said;
+    };
+    at_default("no_root_transformed", [](const Program& p) { transform_q1(p, std::nullopt); });
+    at_default("no_root_untransformed", [](const Program&) {});
+    check_refused(root, "no_root_but_named",
+                  "gives prime " + std::to_string(kQ1) + " root " + std::to_string(kMinimalRoot1) +
+                      ", but the trace transforms it at " + std::to_string(kRoot1),
+                  [](const Program& p) {
+                      transform_q1(p, kRoot1);
+                      label_all(p, std::nullopt);
+                  });
     check_refused(root, "not_the_default_root",
                   "gives prime " + std::to_string(kQ1) + " root " + std::to_string(kRoot1) +
                       ", but the trace transforms it at " + std::to_string(kMinimalRoot1),

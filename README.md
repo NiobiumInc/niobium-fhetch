@@ -312,7 +312,7 @@ This repository ships examples that exercise the FHETCH API directly — no Open
 
 Under the hood, `fhetch::tag_input` / `tag_output` wire into the Compiler's captured-inputs / output-probes the same way the OpenFHE auto-facade (`Compiler::tag_input<Ciphertext>`) does, so `Compiler::replay()` populates the simulator's memory directly and writes the computed output values to `fhetch_replay_outputs.json`.
 
-A program that takes uploads needs a binding record and output metadata ([`docs/BINDING_RECORD.md`](docs/BINDING_RECORD.md)). The auto-facade fills them from OpenFHE objects; a host without them names its objects itself, before `stop()`: `fhetch::tag_label(label, big_poly, mrp, roots)` for each big polynomial of each input, key or output, in the specification's object layout, and `fhetch::tag_output_metadata(label, scaling_factor, scale_degree, slots)` for each output. The recorder writes both files next to the trace at `stop()`, or neither, with a warning, when the labels do not describe whole objects.
+A program that takes uploads needs a binding record and output metadata ([`docs/BINDING_RECORD.md`](docs/BINDING_RECORD.md)). The auto-facade fills them from OpenFHE objects; a host without them names its objects itself, before `stop()`: `fhetch::tag_label(label, big_poly, mrp, roots)` for each big polynomial of each input, key or output, in the specification's object layout, with each prime's root as the program's transforms give it (none for the minimal root), and `fhetch::tag_output_metadata(label, scaling_factor, scale_degree, slots)` for each output. The recorder writes both files next to the trace at `stop()`, or neither, with a warning, when the labels do not describe whole objects.
 
 Run:
 

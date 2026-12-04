@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -432,13 +433,15 @@ void tag_output(const std::string& name, const MRPArray& arr);
 /// Name the residues of `m` as big polynomial `big_poly` of the object
 /// `label`, whose prefix gives its kind (`input:`, `output:`, `key:` or `const:`).
 /// `roots[i]` is the primitive 2N-th root of unity of `m.base()[i]` that the
-/// program's transforms use: the one its sr_ntt / sr_intt calls name, or the
-/// minimal one where they name none. For a prime the trace never transforms
-/// only the producer knows it. Each big polynomial of an object is named once,
+/// program's transforms use, given as a transform gives it: the root its
+/// sr_ntt / sr_intt calls name, or none where they name none, for the minimal
+/// primitive 2N-th root, which the recorder takes. For a prime the trace never
+/// transforms only the producer knows it. Each big polynomial of an object is named once,
 /// all of them before stop(); like tag_input, a name lasts until the next
 /// reset_for_epoch(). Throws std::invalid_argument when `m` is invalid or
 /// `roots` does not give one root per prime of its base.
-void tag_label(const std::string& label, std::size_t big_poly, const MRP& m, const std::vector<uint64_t>& roots);
+void tag_label(const std::string& label, std::size_t big_poly, const MRP& m,
+               const std::vector<std::optional<uint64_t>>& roots);
 
 /// How the output `label` is decoded: the scale its message is encoded at,
 /// the power of that scale it carries, and its slot count, for the program's

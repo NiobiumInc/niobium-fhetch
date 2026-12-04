@@ -58,12 +58,13 @@ const std::vector<TaggedEntry>& tagged_inputs();
 const std::vector<TaggedEntry>& tagged_outputs();
 
 /// One tag_label call: big polynomial `big_poly` of the object `label`, whose
-/// residues are `value`'s, `roots[i]` the root of unity of `value.base()[i]`.
+/// residues are `value`'s, `roots[i]` the root of unity of `value.base()[i]`,
+/// none for the minimal one.
 struct LabelledPolynomial {
     std::string label;
     std::size_t big_poly;
     MRP value;
-    std::vector<std::uint64_t> roots;
+    std::vector<std::optional<std::uint64_t>> roots;
 };
 
 /// One tag_output_metadata call.
