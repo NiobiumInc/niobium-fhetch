@@ -58,6 +58,21 @@ bool load_source_inputs(const std::filesystem::path& dir, const std::string& pro
                         const PolySink& sink);
 bool load_source_keys(const std::filesystem::path& dir, const std::string& prog,
                       const PolySink& sink);
+
+// One entry of <prog>.inputs.json, its .bin/.ids paths resolved against `dir`.
+// A name tagged more than once records each later tag as its own input,
+// `<name>_<n>`, whose entry names the input it repeats (`instance_of`).
+struct SourceInput {
+    std::string name;
+    std::filesystem::path bin;
+    std::filesystem::path ids;
+    std::string instance_of;
+};
+
+// The entries of <prog>.inputs.json under `dir`, in recorded order. An absent
+// index is an empty list; an unreadable one returns std::nullopt.
+[[nodiscard]] std::optional<std::vector<SourceInput>> list_source_inputs(
+    const std::filesystem::path& dir, const std::string& prog);
 bool load_source_inputs(const std::filesystem::path& dir, const std::string& prog,
                         DriveInputs& inputs);
 bool load_source_keys(const std::filesystem::path& dir, const std::string& prog,
