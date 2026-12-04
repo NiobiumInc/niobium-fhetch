@@ -139,6 +139,17 @@ class TraceRoots {
 public:
     explicit TraceRoots(const rec::TransformRoots& transforms) : transforms_(transforms) {}
 
+    // The roots `entry` labels its primes at: the one it gives, or the minimal one where it gives none.
+    std::vector<std::uint64_t> labelled(const rec::LabelledPolynomial& entry) {
+        const auto& base = entry.value.base();
+        const auto n = entry.value[base.front()].ring_dimension();
+        std::vector<std::uint64_t> roots;
+        roots.reserve(base.size());
+        for (std::size_t i = 0; i < base.size(); ++i)
+            roots.push_back(entry.roots[i] ? *entry.roots[i] : minimal(base[i], n));
+        return roots;
+    }
+
     std::optional<std::uint64_t> of(std::uint64_t q, std::uint64_t n) {
         if (const auto known = resolved_.find(q); known != resolved_.end()) return known->second;
         const auto it = transforms_.find(q);
@@ -149,11 +160,17 @@ public:
     }
 
 private:
-    static std::uint64_t agreed_root(std::uint64_t q, std::uint64_t n,
-                                     const std::vector<std::optional<std::uint64_t>>& named) {
+    // A pass over N powers: computed once per prime.
+    std::uint64_t minimal(std::uint64_t q, std::uint64_t n) {
+        if (const auto known = minimal_.find(q); known != minimal_.end()) return known->second;
+        return minimal_.emplace(q, minimal_root(q, n)).first->second;
+    }
+
+    std::uint64_t agreed_root(std::uint64_t q, std::uint64_t n,
+                              const std::vector<std::optional<std::uint64_t>>& named) {
         std::optional<std::uint64_t> agreed;
         for (const auto& omega : named) {
-            const auto root = omega ? *omega : minimal_root(q, n);
+            const auto root = omega ? *omega : minimal(q, n);
             if (agreed && *agreed != root)
                 throw std::runtime_error("the trace transforms prime " + std::to_string(q) + " at roots " +
                                          std::to_string(*agreed) + " and " + std::to_string(root));
@@ -164,16 +181,18 @@ private:
 
     const rec::TransformRoots& transforms_;
     std::map<std::uint64_t, std::optional<std::uint64_t>> resolved_;
+    std::map<std::uint64_t, std::uint64_t> minimal_;
 };
 
-void check_trace_roots(TraceRoots& trace_roots, const rec::LabelledPolynomial& entry) {
+void check_trace_roots(TraceRoots& trace_roots, const rec::LabelledPolynomial& entry,
+                       const std::vector<std::uint64_t>& roots) {
     const auto& base = entry.value.base();
     const auto n = entry.value[base.front()].ring_dimension();
     for (std::size_t i = 0; i < base.size(); ++i) {
         const auto traced = trace_roots.of(base[i], n);
-        if (traced && *traced != entry.roots[i])
+        if (traced && *traced != roots[i])
             throw std::runtime_error(entry.label + " gives prime " + std::to_string(base[i]) + " root " +
-                                     std::to_string(entry.roots[i]) + ", but the trace transforms it at " +
+                                     std::to_string(roots[i]) + ", but the trace transforms it at " +
                                      std::to_string(*traced));
     }
 }
@@ -182,8 +201,9 @@ void check_trace_roots(TraceRoots& trace_roots, const rec::LabelledPolynomial& e
 void append_limbs(BindingCapture& capture, TraceRoots& trace_roots, std::size_t big_poly,
                   const rec::LabelledPolynomial& entry, std::vector<binding::Limb>& limbs) {
     const auto& base = entry.value.base();
-    add_moduli(capture, entry.value[base.front()].ring_dimension(), base, entry.roots);
-    check_trace_roots(trace_roots, entry);
+    const auto roots = trace_roots.labelled(entry);
+    add_moduli(capture, entry.value[base.front()].ring_dimension(), base, roots);
+    check_trace_roots(trace_roots, entry, roots);
     for (const auto q : base) {
         const auto address = rec::polynomial_address(entry.value[q]);
         limbs.push_back(binding::Limb{static_cast<std::uint16_t>(big_poly), capture.modulus_index.at(q), address});

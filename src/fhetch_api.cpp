@@ -565,7 +565,8 @@ void reset_for_epoch() {
 
 // The label itself, and the object's shape, are the recorder's to check when
 // it writes the record: these are what only the call can show.
-void tag_label(const std::string& label, std::size_t big_poly, const MRP& m, const std::vector<uint64_t>& roots) {
+void tag_label(const std::string& label, std::size_t big_poly, const MRP& m,
+               const std::vector<std::optional<uint64_t>>& roots) {
     if (!m.is_valid()) throw std::invalid_argument("tag_label(" + label + "): the MRP is invalid");
     const auto& base = m.base();
     if (base.empty()) throw std::invalid_argument("tag_label(" + label + "): the MRP has no primes");
