@@ -55,9 +55,9 @@ struct CapturedShape {
     std::vector<std::vector<uint64_t>> per_element_moduli;
 };
 
-/// Per-record snapshot of a captured input. One record per distinct
-/// tag_input name, with shape + per-residue values + addr_ids in
-/// encounter order.
+/// Per-record snapshot of a captured input. One record per recorded input
+/// name (a repeated tag_input of "x" is its own record, "x_1", "x_2", ...),
+/// with shape + per-residue values + addr_ids in encounter order.
 struct CapturedInputRecord {
     std::string name;
     CapturedShape shape;
@@ -145,9 +145,17 @@ class Compiler {
     // header does not depend on OpenFHE.
 
     /// Tag an input ciphertext/plaintext for recording.
-    /// @param input_name  Unique name for the input.
+    /// Tagging one name again records another input: the first tag of
+    /// "x" is recorded as "x", the next ones as "x_1", "x_2", ... (its binding
+    /// label input:x_1, ...). On a cached replay, tag each name as often as it
+    /// was recorded, or not at all: a name tagged fewer times warns, and its
+    /// untagged instances use their recorded data.
+    /// @param input_name  Name for the input.
     /// @param value       OpenFHE Ciphertext or Plaintext to tag.
     /// @param file        Optional file path for data loading during replay.
+    /// @throws std::invalid_argument when the name this tag is recorded under
+    ///         is already another input's ("x_1" tagged by name, then "x"
+    ///         twice, or the reverse).
     template <typename T>
     void tag_input(const std::string &input_name, const T &value,
                    std::optional<std::filesystem::path> file = std::nullopt);
@@ -252,8 +260,11 @@ class Compiler {
     /// Eval* calls, re-tagging live ciphertexts, or another record cycle
     /// in the same process all need the released state. result() and
     /// output serialization are unaffected (they read the reconstructed
-    /// probe files, not key material). Only cooperative (auto-tagging)
-    /// replay releases; in-process and epoch-recording flows never do.
+    /// probe files, not key material). A cached replay in a process that did
+    /// not record also runs that worker; it releases only the retained
+    /// ciphertexts and captured-input values and keeps the evaluation keys,
+    /// so the program can keep computing after replay(). In-process and
+    /// epoch-recording flows never release.
     void release_openfhe_data_at_replay(bool enabled = true);
 
     /// Check whether cooperative replay() releases OpenFHE data (default true).
