@@ -72,6 +72,12 @@ void save_dcrt_poly_as_input(const void* dcrt_poly_ptr);
 /// std::invalid_argument when the name is already another input's.
 std::string input_instance_name(const std::string& input_name);
 
+/// Drop the SDK-retained ciphertexts and buffered captured-input values ahead
+/// of a replay that reads its inputs from disk, and hand the memory back to
+/// the system. OpenFHE evaluation keys are kept, so the program can keep
+/// computing after replay() (defined in auto_facade.cpp).
+void release_inputs_for_replay();
+
 /// Iterate captured inputs, once per record (shape + addr_ids +
 /// per-residue values).
 void for_each_captured_input(const std::function<void(const CapturedInputRecord&)>& cb);
