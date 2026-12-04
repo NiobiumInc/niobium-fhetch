@@ -384,6 +384,54 @@ void check_start_clears(const std::filesystem::path& root) {
           "start() clears labels and transform roots given before it");
 }
 
+// One cycle of a program recorded again and again without reset(), as a
+// producer's epochs are: labels `label` gives, or none.
+Recorded record_cycle(const std::function<void(const Program&)>& label, Program* kept = nullptr) {
+    auto& compiler = niobium::compiler();
+    std::ostringstream said;
+    auto* const out = std::cout.rdbuf(said.rdbuf());
+    compiler.start();
+    const auto program = record_ops();
+    label(program);
+    compiler.stop();
+    std::cout.rdbuf(out);
+    if (kept != nullptr) *kept = program;
+    return Recorded{compiler.get_program_directory(), compiler.program_name(), said.str()};
+}
+
+void check_cycles(const std::filesystem::path& root) {
+    auto& compiler = niobium::compiler();
+    compiler.reset();
+    compiler.set_program_info("cycles", "1.0", "labels in successive cycles");
+    compiler.set_program_directory(root / "cycles");
+    const auto refused = record_cycle([](const Program& p) {
+        label_all(p);
+        fhetch::tag_label("input:x", 0, p.c1, kRootsQ);
+    });
+    check(!refused.has_record() && refused.said.find("named twice") != std::string::npos,
+          "a cycle whose labels cannot go whole writes no record");
+
+    Program program;
+    const auto labelled = record_cycle([](const Program& p) { label_all(p); }, &program);
+    check(labelled.has_record() && labelled.has_metadata() && labelled.said.find("WARNING") == std::string::npos,
+          "the next cycle's labels are written whole: a failed cycle fails no other");
+    if (!labelled.has_record()) std::cout << labelled.said;
+    if (labelled.has_record()) {
+        const auto rec = binding::BindingRecord::read(labelled.dir / (labelled.prog + ".nbbr"));
+        check(rec.objects.size() == 3, "the next cycle's record holds its own 3 objects");
+        check_object(rec, "input:x", binding::Kind::Input, {program.c0, program.c1});
+    }
+
+    const auto again = record_cycle([](const Program& p) { label_all(p); });
+    check(again.has_record() && again.said.find("WARNING") == std::string::npos,
+          "the same labels in a third cycle are no second naming of them");
+    if (!again.has_record()) std::cout << again.said;
+
+    const auto unlabelled = record_cycle([](const Program&) {});
+    check(!unlabelled.has_record() && !unlabelled.has_metadata(),
+          "a cycle that labels nothing writes neither file: no label outlives its cycle");
+}
+
 }  // namespace
 
 int main() {
@@ -403,6 +451,7 @@ int main() {
     check_trace_roots(root);
     check_arguments();
     check_start_clears(root);
+    check_cycles(root);
 
     std::filesystem::remove_all(root);
     std::cout << g_passed << " passed, " << g_failed << " failed\n";

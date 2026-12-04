@@ -14,8 +14,9 @@
  *
  * The Compiler owns one BindingCapture, next to its captured inputs, and
  * clears it with them. The auto-facade fills it from OpenFHE objects
- * (binding_capture.h); the IR builder's binding labels fill it from the
- * producer's own (capture_binding_labels).
+ * (binding_capture.h). The IR builder's binding labels belong to one recording
+ * cycle, as its registries do: stop() adds them to a copy of the capture for
+ * the files it writes (with_binding_labels), never to the capture itself.
  */
 #pragma once
 
@@ -56,10 +57,11 @@ void capture_step(const char* what, const std::function<void(BindingCapture&)>& 
 void add_moduli(BindingCapture& capture, std::uint64_t ring_dim, const std::vector<std::uint64_t>& moduli,
                 const std::vector<std::uint64_t>& roots);
 
-/// Adds the objects and output metadata the IR builder's binding labels name
-/// (fhetch_api.h, tag_label and tag_output_metadata), as one capture step: any
-/// label it cannot record whole fails the capture.
-void capture_binding_labels();
+/// `capture` with the objects and output metadata the IR builder's binding
+/// labels name (fhetch_api.h, tag_label and tag_output_metadata), as one
+/// capture step: any label it cannot record whole fails the returned capture,
+/// with a warning.
+BindingCapture with_binding_labels(BindingCapture capture);
 
 /// The files write_binding_files wrote, relative to its directory; empty for
 /// one it did not write.
