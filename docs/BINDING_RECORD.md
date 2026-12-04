@@ -34,6 +34,10 @@ limits.
 - An author-chosen name is non-empty and contains no `:`. Key names are all
   the system's. A constant's system name always contains one (`boot:0`), so it
   never collides with an author's.
+- The recorder records each repeated `tag_input` of one name as its own
+  input: the first tag of `x` is `input:x`, the next ones `input:x_1`,
+  `input:x_2`, and so on. A client uploading by label names each tag that
+  way. `tag_input` refuses a name that one of these already holds.
 - `key:relin` is the relinearization key for the `s^2` component of a
   ciphertext. `key:relin:<degree>`, 3 or more, relinearizes its `s^degree` component: a
   key set made for relinearizing ciphertexts of degree above 2 has one per
