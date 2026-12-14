@@ -386,6 +386,9 @@ bool Compiler::start() {
     // multi-cycle drivers don't leak prior recordings forward.
     trace().clear();
     niobium::fhetch::reset_for_epoch();
+    // An operation's constants are its cycle's; bootstrapping's stay with
+    // the crypto context, whose hook captures them once.
+    impl_->binding.op_constants = {};
 
     impl_->running = true;
     impl_->stopped = false;
@@ -811,6 +814,7 @@ bool Compiler::stop_epoch() {
 
     // Reset for next epoch
     trace().clear();
+    impl_->binding.op_constants = {};
     impl_->epoch_id++;
     trace().start_recording();
     return true;

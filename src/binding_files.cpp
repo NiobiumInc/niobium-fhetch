@@ -259,15 +259,17 @@ void capture_step(const char* what, const std::function<void(BindingCapture&)>& 
     }
 }
 
-void capture_constant_step(const std::function<void(BindingCapture&)>& step) {
+void capture_constant_step(ConstantSource source,
+                           const std::function<void(BindingCapture&, CapturedConstants&)>& step) {
     auto& capture = binding_capture();
-    if (capture.failed || capture.constants_failed) return;
+    auto& constants = source == ConstantSource::Bootstrap ? capture.boot_constants : capture.op_constants;
+    if (capture.failed || constants.failed) return;
     try {
-        step(capture);
+        step(capture, constants);
     } catch (const std::exception& e) {
         warn(std::string("constants: ") + e.what() + kNoConstants);
-        capture.constants.clear();
-        capture.constants_failed = true;
+        constants.objects.clear();
+        constants.failed = true;
     }
 }
 
@@ -313,7 +315,9 @@ BindingCapture with_binding_labels(BindingCapture capture) {
 }
 
 BindingCapture with_captured_constants(BindingCapture capture) {
-    if (capture.failed || capture.constants.empty()) return capture;
+    const auto& boot = capture.boot_constants;
+    const auto& op = capture.op_constants;
+    if (capture.failed || boot.failed || op.failed || (boot.objects.empty() && op.objects.empty())) return capture;
     auto record = capture.record;
     try {
         record.validate();
@@ -321,8 +325,9 @@ BindingCapture with_captured_constants(BindingCapture capture) {
         return capture;  // invalid without the constants: write_binding_files says why
     }
     try {
-        for (const auto& constant : capture.constants)
-            record.add_object(constant.label, Kind::Constant, 1, constant.limbs);
+        for (const auto* constants : {&boot, &op})
+            for (const auto& constant : constants->objects)
+                record.add_object(constant.label, Kind::Constant, 1, constant.limbs);
         record.validate();
     } catch (const std::exception& e) {
         warn(std::string("constants: ") + e.what() + kNoConstants);

@@ -18,7 +18,10 @@
  * cycle, as its registries do: stop() adds them to a copy of the capture for
  * the files it writes (with_binding_labels), never to the capture itself. The
  * constants captured from OpenFHE wait beside the record in the same way, and
- * join that copy last (with_captured_constants).
+ * join that copy last (with_captured_constants). Bootstrapping's constants
+ * belong to the crypto context, which captures them once for every cycle;
+ * an operation's belong to the cycle that captures them, so start() and
+ * stop_epoch() clear them.
  */
 #pragma once
 
@@ -40,6 +43,19 @@ struct CapturedConstant {
     std::vector<binding::Limb> limbs;
 };
 
+/// Where OpenFHE built a constant: bootstrapping's precomputation, or inside
+/// an operation.
+enum class ConstantSource : std::uint8_t { Bootstrap, Operation };
+
+/// The constants captured from one source, numbered from 0 in capture order.
+struct CapturedConstants {
+    std::vector<CapturedConstant> objects;
+    std::uint64_t next = 0;  ///< the number of the next constant
+    /// A capture from this source failed: the record gets none of the
+    /// constants, from either source.
+    bool failed = false;
+};
+
 struct BindingCapture {
     binding::BindingRecord record;
     binding::OutputMetadata metadata;
@@ -51,11 +67,8 @@ struct BindingCapture {
     /// The constants captured from OpenFHE, kept out of `record` until
     /// with_captured_constants: a constant that cannot be recorded costs the
     /// record its constants, never its inputs, keys or outputs.
-    std::vector<CapturedConstant> constants;
-    std::uint64_t boot_constants = 0;  ///< the next const:boot:<n>
-    std::uint64_t op_constants = 0;    ///< the next const:op:<n>
-    /// A constant step failed: the record gets none of the constants.
-    bool constants_failed = false;
+    CapturedConstants boot_constants;  ///< const:boot:<n>, until reset()
+    CapturedConstants op_constants;    ///< const:op:<n>, this cycle's
 };
 
 /// The Compiler's capture (defined in compiler.cpp).
@@ -66,10 +79,12 @@ BindingCapture& binding_capture();
 /// warns, naming `what`, and marks the capture failed.
 void capture_step(const char* what, const std::function<void(BindingCapture&)>& step);
 
-/// Runs `step` on the Compiler's capture unless it, or its constants, have
-/// failed already. An exception from `step` warns and drops every captured
-/// constant; the rest of the capture is unaffected.
-void capture_constant_step(const std::function<void(BindingCapture&)>& step);
+/// Runs `step` on the Compiler's capture and its constants from `source`
+/// unless the capture, or those constants, have failed already. An exception
+/// from `step` warns and fails that source's constants, so the record gets
+/// none of the constants; the rest of the capture is unaffected.
+void capture_constant_step(ConstantSource source,
+                           const std::function<void(BindingCapture&, CapturedConstants&)>& step);
 
 /// Adds the primes of `moduli` the capture does not hold yet, each with its
 /// root of unity `roots[i]`, after those it holds. Throws when `ring_dim`
