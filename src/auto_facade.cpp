@@ -957,7 +957,9 @@ void Compiler::tag_keys<lbcrypto::CryptoContext<DCRTPoly>>(
 // m_U0hatTPreFFT as an input under the "bootstrap_precompute" name.
 //
 // Also serializes the captured data to disk as `.bp.bin` + `.bp.ids`,
-// matching niobium-compiler's CerealIO::write_bootstrap_precomp format.
+// matching niobium-compiler's CerealIO::write_bootstrap_precomp format, and
+// records each plaintext in the binding record as const:boot:<n>, numbered in
+// the order `.bp.bin` lists them.
 template<>
 void Compiler::tag_bootstrap_precompute<lbcrypto::CryptoContext<DCRTPoly>>(
     const lbcrypto::CryptoContext<DCRTPoly>& cc) {
@@ -985,6 +987,7 @@ void Compiler::tag_bootstrap_precompute<lbcrypto::CryptoContext<DCRTPoly>>(
         if (!pt) return;
         const auto& el = pt->template GetElement<lbcrypto::DCRTPoly>();
         const auto& towers = el.GetAllElements();
+        detail::ObjectTowers constant;
         for (size_t ti = 0; ti < towers.size(); ++ti) {
             const auto& poly = towers[ti];
             uintptr_t poly_id = poly.GetId();
@@ -993,6 +996,7 @@ void Compiler::tag_bootstrap_precompute<lbcrypto::CryptoContext<DCRTPoly>>(
             if (fhetch_addr == static_cast<uint64_t>(-1)) continue;
             addr_ids.push_back(fhetch_addr);
             uint64_t modulus = poly.GetModulus().ConvertToInt();
+            constant.add(0, modulus, fhetch_addr);
             size_t n = poly.GetLength();
             std::vector<uint64_t> vals(n);
             const auto& vec = poly.GetValues();
@@ -1001,6 +1005,7 @@ void Compiler::tag_bootstrap_precompute<lbcrypto::CryptoContext<DCRTPoly>>(
             this->store_input_element("bootstrap_precompute", niobium::CapturedKind::SRP,
                                       /*starts_new_element=*/false, fhetch_addr, modulus, vals);
         }
+        detail::capture_binding_constant(cc, detail::ConstantSource::Bootstrap, constant);
     };
 
     auto range = [&](size_t from) {

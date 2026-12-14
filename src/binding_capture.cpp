@@ -132,6 +132,7 @@ void capture_binding_constant(const lbcrypto::CryptoContext<DCRTPoly>& cc, Const
         auto& next = boot ? capture.boot_constants : capture.op_constants;
         auto label = boot ? binding::boot_constant_label(next) : binding::op_constant_label(next);
         ++next;
+        if (towers.towers.empty()) return;  // the trace reads none of it
         auto limbs = limbs_from_towers(capture, label, towers);
         capture.constants.push_back(CapturedConstant{std::move(label), std::move(limbs)});
     });
