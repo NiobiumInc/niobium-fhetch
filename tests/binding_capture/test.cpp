@@ -22,7 +22,13 @@
  *  - every input limb is read by the trace and every output limb written;
  *  - the output metadata carries y's scaling factor, scale degree and slots;
  *  - a name tagged twice gives two objects, input:x for the first tag and
- *    input:x_1 for the second, each with its own ciphertext's limbs.
+ *    input:x_1 for the second, each with its own ciphertext's limbs;
+ *  - the toy program has no constants; with bootstrapping set up, each
+ *    plaintext of the precomputation is const:boot:<n>, in .bp.bin's order;
+ *    each polynomial captured inside an operation is const:op:<n>, numbered
+ *    again from 0 after reset();
+ *  - a constant that cannot be recorded (here at an input's addresses) leaves
+ *    the constants out, with a warning, and keeps the input and output.
  */
 #include "compiler_internal.h"
 #include "niobium/binding_record.h"
@@ -124,6 +130,60 @@ void check_object(const binding::BindingRecord& rec, const std::string& label, b
               " runs, in the Object layout's order");
 }
 
+lbcrypto::CryptoContext<DCRTPoly> make_bootstrap_context() {
+    const std::vector<std::uint32_t> budget{4, 4};
+    lbcrypto::CCParams<lbcrypto::CryptoContextCKKSRNS> p;
+    p.SetSecretKeyDist(lbcrypto::UNIFORM_TERNARY);
+    p.SetSecurityLevel(lbcrypto::HEStd_NotSet);
+    p.SetRingDim(1U << 11U);
+    p.SetScalingModSize(59);
+    p.SetFirstModSize(60);
+    p.SetMultiplicativeDepth(lbcrypto::FHECKKSRNS::GetBootstrapDepth(budget, lbcrypto::UNIFORM_TERNARY) + 1);
+    auto cc = lbcrypto::GenCryptoContext(p);
+    for (const auto feature : {lbcrypto::PKE, lbcrypto::KEYSWITCH, lbcrypto::LEVELEDSHE, lbcrypto::ADVANCEDSHE,
+                               lbcrypto::FHE})
+        cc->Enable(feature);
+    cc->EvalBootstrapSetup(budget);
+    return cc;
+}
+
+// The precomputation's plaintexts in the order .bp.bin lists them.
+std::vector<const DCRTPoly*> boot_plaintexts(const lbcrypto::CryptoContext<DCRTPoly>& cc) {
+    std::vector<const DCRTPoly*> out;
+    const auto add = [&](const auto& pts) {
+        for (const auto& pt : pts) out.push_back(&pt->template GetElement<DCRTPoly>());
+    };
+    const auto add_rows = [&](const auto& rows_of_pts) {
+        for (const auto& row : rows_of_pts) add(row);
+    };
+    const auto fhe = std::dynamic_pointer_cast<lbcrypto::FHECKKSRNS>(cc->GetScheme()->GetFHE());
+    for (const auto& [slots, precom] : fhe->GetBootPrecomMap()) {
+        if (!precom) continue;
+        add_rows(precom->m_U0hatTPreFFT);
+        add_rows(precom->m_U0PreFFT);
+        add(precom->m_U0Pre);
+        add(precom->m_U0hatTPre);
+    }
+    return out;
+}
+
+// Each constant `label(n)` holds exactly the limbs the recorder addressed for polys[n].
+template <typename Label>
+bool holds_constants(const binding::BindingRecord& rec, const std::vector<const DCRTPoly*>& polys, Label label) {
+    for (std::size_t n = 0; n < polys.size(); ++n) {
+        const auto* obj = rec.find(label(n));
+        if (obj == nullptr || obj->kind != binding::Kind::Constant || obj->poly_count != 1 ||
+            obj->runs != expected_runs(rec, {polys[n]}))
+            return false;
+    }
+    return true;
+}
+
+std::size_t count_kind(const binding::BindingRecord& rec, binding::Kind kind) {
+    return static_cast<std::size_t>(std::count_if(rec.objects.begin(), rec.objects.end(),
+                                                  [kind](const binding::Object& o) { return o.kind == kind; }));
+}
+
 std::set<std::uint64_t> addresses(const binding::Object& obj) {
     std::set<std::uint64_t> out;
     for (const auto& r : obj.runs)
@@ -138,12 +198,22 @@ int main() {
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
 
-    std::string arg0 = "binding_capture_test";
-    std::string arg1 = "--no-ring-dim-check";
-    char* argv[] = {arg0.data(), arg1.data(), nullptr};
-    int argc = 2;
     auto& compiler = niobium::compiler();
-    compiler.init(argc, argv);
+    // reset() turns the ring dimension check back on: a recording after one
+    // that captures a crypto context runs init() again.
+    const auto init = [&compiler] {
+        std::string arg0 = "binding_capture_test";
+        std::string arg1 = "--no-ring-dim-check";
+        char* argv[] = {arg0.data(), arg1.data(), nullptr};
+        int argc = 2;
+        compiler.init(argc, argv);
+    };
+    init();
+    // The record the last recording wrote, or an empty one when it wrote none.
+    const auto record_written = [&compiler] {
+        const auto path = compiler.get_program_directory() / (compiler.program_name() + ".nbbr");
+        return std::filesystem::exists(path) ? binding::BindingRecord::read(path) : binding::BindingRecord{};
+    };
     compiler.set_program_info("binding_capture", "1.0", "binding record capture");
     compiler.set_program_directory(dir);
 
@@ -317,6 +387,59 @@ int main() {
         }
         check(disjoint, "input:x and input:x_1 share no limb");
     }
+    check(count_kind(rec, binding::Kind::Constant) == 0, "the toy program records no constant");
+
+    // Bootstrapping's precomputation: one const:boot:<n> per plaintext. Nothing
+    // else is tagged, so the constants alone give the record its primes.
+    compiler.reset();
+    init();
+    compiler.set_program_info("binding_capture_boot", "1.0", "bootstrapping set up");
+    compiler.set_program_directory(dir / "boot");
+    const auto boot_cc = make_bootstrap_context();
+    compiler.capture_crypto_context(boot_cc);
+    compiler.start();
+    compiler.stop();
+    {
+        const auto boot_rec = record_written();
+        const auto plaintexts = boot_plaintexts(boot_cc);
+        check(!plaintexts.empty() && boot_rec.objects.size() == plaintexts.size() &&
+                  holds_constants(boot_rec, plaintexts, binding::boot_constant_label),
+              "each of the " + std::to_string(plaintexts.size()) +
+                  " precomputed plaintexts is const:boot:<n>, in .bp.bin's order");
+    }
+
+    // Polynomials captured inside an operation: const:op:<n>, from 0 in each recording.
+    const auto op_recording = [&](const std::string& name, const std::vector<const DCRTPoly*>& polys) {
+        compiler.reset();
+        compiler.set_program_info(name, "1.0", "constants captured inside an operation");
+        compiler.set_program_directory(dir / name);
+        compiler.tag_input("x", x);
+        compiler.start();
+        for (const auto* poly : polys) niobium::detail::save_dcrt_poly_as_input(poly);
+        compiler.probe("y", y);
+        compiler.stop();
+        return record_written();
+    };
+    const auto p0 = cc->MakeCKKSPackedPlaintext(xs);
+    const auto p1 = cc->MakeCKKSPackedPlaintext(std::vector<double>{1.0, 2.0});
+    const std::vector<const DCRTPoly*> ops{&p0->GetElement<DCRTPoly>(), &p1->GetElement<DCRTPoly>()};
+    const auto op_rec = op_recording("binding_capture_op", ops);
+    check(count_kind(op_rec, binding::Kind::Constant) == 2 && holds_constants(op_rec, ops, binding::op_constant_label),
+          "two polynomials captured inside an operation are const:op:0 and const:op:1");
+    const auto again = op_recording("binding_capture_op_again", {ops[1]});
+    check(count_kind(again, binding::Kind::Constant) == 1 && again.find("const:op:0") != nullptr,
+          "after reset(), the next recording numbers its constants from 0 again");
+
+    // A constant at an input's addresses: the record is not valid with it, so
+    // it keeps input:x and output:y, without constants, and says so.
+    said.str("");
+    std::cout.rdbuf(said.rdbuf());
+    const auto clash = op_recording("binding_capture_clash", {&x->GetElements()[0]});
+    std::cout.rdbuf(out);
+    check(clash.objects.size() == 2 && clash.find("input:x") != nullptr && clash.find("output:y") != nullptr,
+          "a constant at an input's addresses leaves the record its input and output, without constants");
+    check(said.str().find("leaves out the recording's constants") != std::string::npos,
+          "and the warning says the constants are left out");
 
     std::filesystem::remove_all(dir);
     std::cout << g_passed << " passed, " << g_failed << " failed\n";
