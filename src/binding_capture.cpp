@@ -57,11 +57,9 @@ void set_params(BindingCapture& capture, const lbcrypto::CryptoContext<DCRTPoly>
     add_moduli(capture, cc->GetRingDimension(), moduli, roots);
 }
 
-// Records `label`, of `big_polys` big polynomials, from the towers the walk
-// gave addresses; replaces an object of the same label.
-void add_object(BindingCapture& capture, const std::string& label, Kind kind, std::size_t big_polys,
-                const ObjectTowers& towers) {
-    if (big_polys > UINT16_MAX) throw std::runtime_error(label + " has more than 65535 big polynomials");
+// The limbs of `label` from the towers the walk gave addresses.
+std::vector<binding::Limb> limbs_from_towers(const BindingCapture& capture, const std::string& label,
+                                             const ObjectTowers& towers) {
     std::vector<binding::Limb> limbs;
     limbs.reserve(towers.towers.size());
     for (const auto& tower : towers.towers) {
@@ -71,6 +69,15 @@ void add_object(BindingCapture& capture, const std::string& label, Kind kind, st
                                      ", which is not among the program's moduli");
         limbs.push_back(binding::Limb{static_cast<std::uint16_t>(tower.big_poly), it->second, tower.address});
     }
+    return limbs;
+}
+
+// Records `label`, of `big_polys` big polynomials, from the towers the walk
+// gave addresses; replaces an object of the same label.
+void add_object(BindingCapture& capture, const std::string& label, Kind kind, std::size_t big_polys,
+                const ObjectTowers& towers) {
+    if (big_polys > UINT16_MAX) throw std::runtime_error(label + " has more than 65535 big polynomials");
+    const auto limbs = limbs_from_towers(capture, label, towers);
     capture.record.remove_object(label);
     capture.record.add_object(label, kind, static_cast<std::uint16_t>(big_polys), limbs);
 }
@@ -115,6 +122,19 @@ std::optional<std::string> binding_key_tag() {
         if (!tags.empty()) tag = *tags.begin();
     });
     return tag;
+}
+
+void capture_binding_constant(const lbcrypto::CryptoContext<DCRTPoly>& cc, ConstantSource source,
+                              const ObjectTowers& towers) {
+    capture_constant_step([&](BindingCapture& capture) {
+        if (cc) set_params(capture, cc);
+        const bool boot = source == ConstantSource::Bootstrap;
+        auto& next = boot ? capture.boot_constants : capture.op_constants;
+        auto label = boot ? binding::boot_constant_label(next) : binding::op_constant_label(next);
+        ++next;
+        auto limbs = limbs_from_towers(capture, label, towers);
+        capture.constants.push_back(CapturedConstant{std::move(label), std::move(limbs)});
+    });
 }
 
 void capture_binding_key(const lbcrypto::CryptoContext<DCRTPoly>& cc, const std::string& label,

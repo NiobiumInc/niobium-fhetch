@@ -51,6 +51,10 @@ void warn(const std::string& what) {
 constexpr const char* kNoUploads =
     "; the program gets no binding record or output metadata, so it will not accept uploads";
 
+// What a failed constant costs the program, said with every warning of one.
+constexpr const char* kNoConstants =
+    "; the binding record leaves out the recording's constants, and keeps its inputs, keys and outputs";
+
 // One labelled object: its big polynomials' tag_label calls, by big polynomial.
 using BigPolys = std::map<std::size_t, const rec::LabelledPolynomial*>;
 
@@ -255,6 +259,18 @@ void capture_step(const char* what, const std::function<void(BindingCapture&)>& 
     }
 }
 
+void capture_constant_step(const std::function<void(BindingCapture&)>& step) {
+    auto& capture = binding_capture();
+    if (capture.failed || capture.constants_failed) return;
+    try {
+        step(capture);
+    } catch (const std::exception& e) {
+        warn(std::string("constants: ") + e.what() + kNoConstants);
+        capture.constants.clear();
+        capture.constants_failed = true;
+    }
+}
+
 void add_moduli(BindingCapture& capture, std::uint64_t ring_dim, const std::vector<std::uint64_t>& moduli,
                 const std::vector<std::uint64_t>& roots) {
     if (ring_dim == 0 || ring_dim > UINT32_MAX)
@@ -293,6 +309,26 @@ BindingCapture with_binding_labels(BindingCapture capture) {
         warn(std::string("labels: ") + e.what() + kNoUploads);
         capture.failed = true;
     }
+    return capture;
+}
+
+BindingCapture with_captured_constants(BindingCapture capture) {
+    if (capture.failed || capture.constants.empty()) return capture;
+    auto record = capture.record;
+    try {
+        record.validate();
+    } catch (const std::exception&) {
+        return capture;  // invalid without the constants: write_binding_files says why
+    }
+    try {
+        for (const auto& constant : capture.constants)
+            record.add_object(constant.label, Kind::Constant, 1, constant.limbs);
+        record.validate();
+    } catch (const std::exception& e) {
+        warn(std::string("constants: ") + e.what() + kNoConstants);
+        return capture;
+    }
+    capture.record = std::move(record);
     return capture;
 }
 
