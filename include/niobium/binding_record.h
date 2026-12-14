@@ -87,6 +87,14 @@ std::string galois_key_label(std::uint64_t galois);
 /// label.
 std::optional<std::uint64_t> galois_element_of(std::string_view label) noexcept;
 
+/// The label of the constant captured from bootstrapping as number `n`, counted
+/// from 0 in capture order: `const:boot:<n>`.
+std::string boot_constant_label(std::uint64_t n);
+
+/// The label of the constant captured from inside an operation as number `n`,
+/// counted from 0 in capture order: `const:op:<n>`.
+std::string op_constant_label(std::uint64_t n);
+
 // -----------------------------------------------------------------------------
 // Errors
 // -----------------------------------------------------------------------------
