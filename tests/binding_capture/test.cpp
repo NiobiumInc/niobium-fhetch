@@ -32,7 +32,9 @@
  *  - an operation's constants are their cycle's: a second start() or a
  *    stop_epoch() numbers from 0 again and leaves the earlier ones out, while
  *    bootstrapping's stay for every cycle, and are captured once for each
- *    capture_crypto_context().
+ *    capture_crypto_context();
+ *  - a constant gives the record primes only when it has no others: one
+ *    captured before any input, under another context, leaves the input's.
  */
 #include "compiler_internal.h"
 #include "niobium/binding_record.h"
@@ -410,6 +412,12 @@ int main() {
                   holds_constants(boot_rec, plaintexts, binding::boot_constant_label),
               "each of the " + std::to_string(plaintexts.size()) +
                   " precomputed plaintexts is const:boot:<n>, in .bp.bin's order");
+        const auto rns = std::dynamic_pointer_cast<lbcrypto::CryptoParametersRNS>(boot_cc->GetCryptoParameters());
+        std::vector<std::uint64_t> moduli;
+        for (const auto& params : {boot_cc->GetElementParams(), rns->GetParamsP()})
+            for (const auto& t : params->GetParams()) moduli.push_back(t->GetModulus().ConvertToInt());
+        check(boot_rec.ring_dim == boot_cc->GetRingDimension() && boot_rec.moduli == moduli,
+              "and the record's ring and moduli (Q then P) are the context's");
     }
 
     // Polynomials captured inside an operation: const:op:<n>, from 0 in each recording.
@@ -496,6 +504,24 @@ int main() {
     compiler.stop();
     check(record_written().objects.size() == boot_count,
           "capturing the context again records its precomputation once");
+
+    // A constant captured before any input, under the context an earlier
+    // recording left (reset() keeps it): the record keeps the input, the
+    // output and their primes, and the constant.
+    compiler.reset();
+    init();
+    compiler.set_program_info("binding_capture_stale", "1.0", "a constant before any input");
+    compiler.set_program_directory(dir / "stale");
+    compiler.start();
+    niobium::detail::save_dcrt_poly_as_input(ops[0]);
+    compiler.tag_input("x", x);
+    compiler.probe("y", y);
+    compiler.stop();
+    const auto stale = record_written();
+    check(stale.find("input:x") != nullptr && stale.find("output:y") != nullptr && stale.moduli == rec.moduli &&
+              holds_constants(stale, {ops[0]}, binding::op_constant_label),
+          "a constant captured before any input, under an earlier recording's context, leaves the record its "
+          "input, output and primes, and is recorded");
 
     std::filesystem::remove_all(dir);
     std::cout << g_passed << " passed, " << g_failed << " failed\n";
