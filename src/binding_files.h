@@ -37,10 +37,25 @@
 
 namespace niobium::detail {
 
-/// A constant captured from OpenFHE: one big polynomial, by limb.
+/// One residue of a captured constant: the prime it is under, and where it is.
+struct ConstantTower {
+    std::uint64_t modulus;
+    std::uint64_t address;
+};
+
+/// A constant captured from OpenFHE: one big polynomial, by tower. Its primes
+/// become record indices only in with_captured_constants.
 struct CapturedConstant {
     std::string label;
-    std::vector<binding::Limb> limbs;
+    std::vector<ConstantTower> towers;
+};
+
+/// A crypto context's ring dimension and primes, Q's then P's, each with the
+/// root of unity its NTT uses.
+struct ContextPrimes {
+    std::uint64_t ring_dim = 0;
+    std::vector<std::uint64_t> moduli;
+    std::vector<std::uint64_t> roots;
 };
 
 /// Where OpenFHE built a constant: bootstrapping's precomputation, or inside
@@ -54,6 +69,9 @@ struct CapturedConstants {
     /// A capture from this source failed: the record gets none of the
     /// constants, from either source.
     bool failed = false;
+    /// The primes of the context the first constant came from: the record's
+    /// when it has no others (its only objects are constants).
+    ContextPrimes primes;
 };
 
 struct BindingCapture {
@@ -79,12 +97,11 @@ BindingCapture& binding_capture();
 /// warns, naming `what`, and marks the capture failed.
 void capture_step(const char* what, const std::function<void(BindingCapture&)>& step);
 
-/// Runs `step` on the Compiler's capture and its constants from `source`
-/// unless the capture, or those constants, have failed already. An exception
-/// from `step` warns and fails that source's constants, so the record gets
-/// none of the constants; the rest of the capture is unaffected.
-void capture_constant_step(ConstantSource source,
-                           const std::function<void(BindingCapture&, CapturedConstants&)>& step);
+/// Runs `step` on the Compiler's constants from `source` unless the capture,
+/// or those constants, have failed already. An exception from `step` warns
+/// and fails that source's constants, so the record gets none of the
+/// constants; the rest of the capture is unaffected.
+void capture_constant_step(ConstantSource source, const std::function<void(CapturedConstants&)>& step);
 
 /// Adds the primes of `moduli` the capture does not hold yet, each with its
 /// root of unity `roots[i]`, after those it holds. Throws when `ring_dim`
@@ -100,8 +117,9 @@ void add_moduli(BindingCapture& capture, std::uint64_t ring_dim, const std::vect
 BindingCapture with_binding_labels(BindingCapture capture);
 
 /// `capture` with its captured constants added to the record when the record
-/// stays valid with them. When it does not, with a warning, `capture` as it
-/// is: its inputs, keys and outputs are written without the constants.
+/// stays valid with them, and with their context's primes when it has none.
+/// When it does not, with a warning, `capture` as it is: its inputs, keys and
+/// outputs are written without the constants, and its primes are unchanged.
 BindingCapture with_captured_constants(BindingCapture capture);
 
 /// The files write_binding_files wrote, relative to its directory; empty for

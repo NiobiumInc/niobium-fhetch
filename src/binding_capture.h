@@ -82,8 +82,9 @@ std::optional<std::string> binding_key_tag();
 /// within its source: bootstrapping's for each crypto context captured, an
 /// operation's in each recording cycle (BindingCapture). A constant the trace
 /// reads no tower of keeps its number but is not recorded. `cc`, when given,
-/// supplies the program's primes if nothing has yet. A constant that cannot
-/// be recorded drops them all (capture_constant_step).
+/// supplies the primes of a record whose only objects are constants; the
+/// capture's record itself is left alone. A constant that cannot be recorded
+/// drops them all (capture_constant_step, with_captured_constants).
 void capture_binding_constant(const lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& cc, ConstantSource source,
                               const ObjectTowers& towers);
 

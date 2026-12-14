@@ -36,25 +36,31 @@ namespace {
 using binding::Kind;
 using lbcrypto::DCRTPoly;
 
-// ring_dim, then Q's primes followed by P's, each with the root of unity its
-// NTT uses, taken once from the program's crypto context: an object under
-// another context's primes then fails add_object.
-void set_params(BindingCapture& capture, const lbcrypto::CryptoContext<DCRTPoly>& cc) {
-    if (capture.record.ring_dim != 0) return;
+// The ring dimension, then Q's primes followed by P's, each with the root of
+// unity its NTT uses.
+ContextPrimes context_primes(const lbcrypto::CryptoContext<DCRTPoly>& cc) {
     const auto rns = std::dynamic_pointer_cast<lbcrypto::CryptoParametersRNS>(cc->GetCryptoParameters());
     if (!rns) throw std::runtime_error("only RNS schemes are supported");
-    std::vector<std::uint64_t> moduli;
-    std::vector<std::uint64_t> roots;
+    ContextPrimes primes;
+    primes.ring_dim = cc->GetRingDimension();
     const auto add_towers = [&](const std::shared_ptr<lbcrypto::ILDCRTParams<lbcrypto::BigInteger>>& params) {
         if (!params) return;
         for (const auto& tower : params->GetParams()) {
-            moduli.push_back(tower->GetModulus().ConvertToInt());
-            roots.push_back(tower->GetRootOfUnity().ConvertToInt());
+            primes.moduli.push_back(tower->GetModulus().ConvertToInt());
+            primes.roots.push_back(tower->GetRootOfUnity().ConvertToInt());
         }
     };
     add_towers(cc->GetElementParams());
     add_towers(rns->GetParamsP());
-    add_moduli(capture, cc->GetRingDimension(), moduli, roots);
+    return primes;
+}
+
+// The record's primes, taken once from the program's crypto context: an
+// object under another context's primes then fails add_object.
+void set_params(BindingCapture& capture, const lbcrypto::CryptoContext<DCRTPoly>& cc) {
+    if (capture.record.ring_dim != 0) return;
+    const auto primes = context_primes(cc);
+    add_moduli(capture, primes.ring_dim, primes.moduli, primes.roots);
 }
 
 // The limbs of `label` from the towers the walk gave addresses.
@@ -126,14 +132,18 @@ std::optional<std::string> binding_key_tag() {
 
 void capture_binding_constant(const lbcrypto::CryptoContext<DCRTPoly>& cc, ConstantSource source,
                               const ObjectTowers& towers) {
-    capture_constant_step(source, [&](BindingCapture& capture, CapturedConstants& constants) {
-        if (cc) set_params(capture, cc);
+    // The record itself is left alone: a constant must not give it primes
+    // that its inputs, keys or outputs then fail against.
+    capture_constant_step(source, [&](CapturedConstants& constants) {
+        if (cc && constants.primes.ring_dim == 0) constants.primes = context_primes(cc);
         const auto n = constants.next++;
         auto label = source == ConstantSource::Bootstrap ? binding::boot_constant_label(n)
                                                          : binding::op_constant_label(n);
         if (towers.towers.empty()) return;  // the trace reads none of it
-        auto limbs = limbs_from_towers(capture, label, towers);
-        constants.objects.push_back(CapturedConstant{std::move(label), std::move(limbs)});
+        CapturedConstant constant{std::move(label), {}};
+        constant.towers.reserve(towers.towers.size());
+        for (const auto& tower : towers.towers) constant.towers.push_back(ConstantTower{tower.modulus, tower.address});
+        constants.objects.push_back(std::move(constant));
     });
 }
 
