@@ -45,7 +45,13 @@ limits.
   Galois element `g`. No other key name is valid.
 - `const:boot:<n>` and `const:op:<n>` are constants the system captures (from
   bootstrapping, and from inside other operations), numbered from 0 in capture
-  order within each prefix.
+  order within each prefix, in each recording. The recorder records each
+  plaintext of a bootstrapping precomputation as one `const:boot:<n>`, and
+  each polynomial it captures inside an operation as one `const:op:<n>`. A
+  constant the trace reads no limb of keeps its number and has no object.
+- A recording whose captured constants cannot all be recorded, such as one at
+  an address another object holds, has none of them in its record, and its
+  other objects are unchanged.
 - Numbers (`<degree>`, `<g>`, `<n>`) are decimal without leading zeros, so one object has
   one label.
 - A label's prefix matches its object's kind.
@@ -71,8 +77,9 @@ on them.
 - Digit `j` is the `j`-th partition of Q's primes, in Q's order, under hybrid key
   switching with the program's digit count. A key built with another partition
   does not bind: its big polynomials miss limbs the record needs.
-- A key's big polynomials are over Q·P; a ciphertext's and a constant's over the
-  primes of Q its level keeps.
+- A key's big polynomials are over Q·P; a ciphertext's over the primes of Q its
+  level keeps. A constant's are over the primes it was built with, which may
+  include P's: a bootstrapping precomputation's plaintexts do.
 
 ## Conventions
 
