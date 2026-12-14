@@ -223,6 +223,8 @@ void Compiler::capture_crypto_context<lbcrypto::CryptoContext<DCRTPoly>>(
     // stop() — not here — because EvalBootstrapSetup fires its
     // precompute probes AFTER capture_crypto_context returns.
     if (auto_capture_bootstrap_precompute_enabled()) {
+        // The hook captures this context's precomputation afresh.
+        detail::binding_capture().boot_constants = {};
         set_auto_capture_at_stop([this, cc]() {
             this->tag_bootstrap_precompute(cc);
         });

@@ -126,15 +126,14 @@ std::optional<std::string> binding_key_tag() {
 
 void capture_binding_constant(const lbcrypto::CryptoContext<DCRTPoly>& cc, ConstantSource source,
                               const ObjectTowers& towers) {
-    capture_constant_step([&](BindingCapture& capture) {
+    capture_constant_step(source, [&](BindingCapture& capture, CapturedConstants& constants) {
         if (cc) set_params(capture, cc);
-        const bool boot = source == ConstantSource::Bootstrap;
-        auto& next = boot ? capture.boot_constants : capture.op_constants;
-        auto label = boot ? binding::boot_constant_label(next) : binding::op_constant_label(next);
-        ++next;
+        const auto n = constants.next++;
+        auto label = source == ConstantSource::Bootstrap ? binding::boot_constant_label(n)
+                                                         : binding::op_constant_label(n);
         if (towers.towers.empty()) return;  // the trace reads none of it
         auto limbs = limbs_from_towers(capture, label, towers);
-        capture.constants.push_back(CapturedConstant{std::move(label), std::move(limbs)});
+        constants.objects.push_back(CapturedConstant{std::move(label), std::move(limbs)});
     });
 }
 

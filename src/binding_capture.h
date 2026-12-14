@@ -24,6 +24,8 @@
  */
 #pragma once
 
+#include "binding_files.h"
+
 #include "openfhe.h"
 
 #include <cstddef>
@@ -75,16 +77,13 @@ void capture_binding_output(const std::string& name, const lbcrypto::Ciphertext<
 /// (several tags and no input to choose between them fails it).
 std::optional<std::string> binding_key_tag();
 
-/// Where OpenFHE built a constant: bootstrapping's precomputation, or inside
-/// an operation.
-enum class ConstantSource : std::uint8_t { Bootstrap, Operation };
-
 /// A constant of one big polynomial, as `const:boot:<n>` or `const:op:<n>`
 /// (boot_constant_label, op_constant_label), numbered from 0 in capture order
-/// within its source in each recording. A constant the trace reads no tower
-/// of keeps its number but is not recorded. `cc`, when given, supplies the
-/// program's primes if nothing has yet. A constant that cannot be recorded
-/// drops them all (capture_constant_step).
+/// within its source: bootstrapping's for each crypto context captured, an
+/// operation's in each recording cycle (BindingCapture). A constant the trace
+/// reads no tower of keeps its number but is not recorded. `cc`, when given,
+/// supplies the program's primes if nothing has yet. A constant that cannot
+/// be recorded drops them all (capture_constant_step).
 void capture_binding_constant(const lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& cc, ConstantSource source,
                               const ObjectTowers& towers);
 

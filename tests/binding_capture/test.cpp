@@ -28,7 +28,11 @@
  *    each polynomial captured inside an operation is const:op:<n>, numbered
  *    again from 0 after reset();
  *  - a constant that cannot be recorded (here at an input's addresses) leaves
- *    the constants out, with a warning, and keeps the input and output.
+ *    the constants out, with a warning, and keeps the input and output;
+ *  - an operation's constants are their cycle's: a second start() or a
+ *    stop_epoch() numbers from 0 again and leaves the earlier ones out, while
+ *    bootstrapping's stay for every cycle, and are captured once for each
+ *    capture_crypto_context().
  */
 #include "compiler_internal.h"
 #include "niobium/binding_record.h"
@@ -440,6 +444,58 @@ int main() {
           "a constant at an input's addresses leaves the record its input and output, without constants");
     check(said.str().find("leaves out the recording's constants") != std::string::npos,
           "and the warning says the constants are left out");
+
+    // An operation's constants are their cycle's: a second cycle without
+    // reset(), or the epoch after stop_epoch(), records only its own.
+    compiler.reset();
+    compiler.set_program_info("binding_capture_cycles", "1.0", "two cycles without reset()");
+    compiler.set_program_directory(dir / "cycles");
+    compiler.tag_input("x", x);
+    for (const auto* poly : {ops[0], ops[1]}) {
+        compiler.start();
+        niobium::detail::save_dcrt_poly_as_input(poly);
+        compiler.probe("y", y);
+        compiler.stop();
+    }
+    const auto cycles = record_written();
+    check(count_kind(cycles, binding::Kind::Constant) == 1 && holds_constants(cycles, {ops[1]}, binding::op_constant_label),
+          "a second cycle without reset() records only its own constant, as const:op:0");
+    compiler.reset();
+    compiler.set_program_info("binding_capture_epochs", "1.0", "stop_epoch() then stop()");
+    compiler.set_program_directory(dir / "epochs");
+    compiler.tag_input("x", x);
+    compiler.start();
+    niobium::detail::save_dcrt_poly_as_input(ops[0]);
+    compiler.stop_epoch();
+    niobium::detail::save_dcrt_poly_as_input(ops[1]);
+    compiler.probe("y", y);
+    compiler.stop();
+    const auto epochs = record_written();
+    check(count_kind(epochs, binding::Kind::Constant) == 1 && holds_constants(epochs, {ops[1]}, binding::op_constant_label),
+          "the epoch after stop_epoch() records only its own constant, as const:op:0");
+
+    // Bootstrapping's constants stay with the crypto context: a second cycle
+    // keeps them, and capturing the context again captures them once more,
+    // not twice.
+    const auto boot_count = boot_plaintexts(boot_cc).size();
+    compiler.reset();
+    init();
+    compiler.set_program_info("binding_capture_boot_cycles", "1.0", "bootstrapping, two cycles");
+    compiler.set_program_directory(dir / "boot_cycles");
+    compiler.capture_crypto_context(boot_cc);
+    for (int cycle = 0; cycle < 2; ++cycle) {
+        compiler.start();
+        compiler.stop();
+    }
+    const auto boot_cycles = record_written();
+    check(boot_cycles.objects.size() == boot_count &&
+              holds_constants(boot_cycles, boot_plaintexts(boot_cc), binding::boot_constant_label),
+          "a second cycle keeps bootstrapping's constants");
+    compiler.capture_crypto_context(boot_cc);
+    compiler.start();
+    compiler.stop();
+    check(record_written().objects.size() == boot_count,
+          "capturing the context again records its precomputation once");
 
     std::filesystem::remove_all(dir);
     std::cout << g_passed << " passed, " << g_failed << " failed\n";
