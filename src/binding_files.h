@@ -16,7 +16,9 @@
  * clears it with them. The auto-facade fills it from OpenFHE objects
  * (binding_capture.h). The IR builder's binding labels belong to one recording
  * cycle, as its registries do: stop() adds them to a copy of the capture for
- * the files it writes (with_binding_labels), never to the capture itself.
+ * the files it writes (with_binding_labels), never to the capture itself. The
+ * constants captured from OpenFHE wait beside the record in the same way, and
+ * join that copy last (with_captured_constants).
  */
 #pragma once
 
@@ -32,6 +34,12 @@
 
 namespace niobium::detail {
 
+/// A constant captured from OpenFHE: one big polynomial, by limb.
+struct CapturedConstant {
+    std::string label;
+    std::vector<binding::Limb> limbs;
+};
+
 struct BindingCapture {
     binding::BindingRecord record;
     binding::OutputMetadata metadata;
@@ -40,6 +48,14 @@ struct BindingCapture {
     /// A capture step failed: what was captured is incomplete, so the
     /// recording gets no binding files at all rather than wrong ones.
     bool failed = false;
+    /// The constants captured from OpenFHE, kept out of `record` until
+    /// with_captured_constants: a constant that cannot be recorded costs the
+    /// record its constants, never its inputs, keys or outputs.
+    std::vector<CapturedConstant> constants;
+    std::uint64_t boot_constants = 0;  ///< the next const:boot:<n>
+    std::uint64_t op_constants = 0;    ///< the next const:op:<n>
+    /// A constant step failed: the record gets none of the constants.
+    bool constants_failed = false;
 };
 
 /// The Compiler's capture (defined in compiler.cpp).
@@ -49,6 +65,11 @@ BindingCapture& binding_capture();
 /// is a by-product of recording and never fails one: an exception from `step`
 /// warns, naming `what`, and marks the capture failed.
 void capture_step(const char* what, const std::function<void(BindingCapture&)>& step);
+
+/// Runs `step` on the Compiler's capture unless it, or its constants, have
+/// failed already. An exception from `step` warns and drops every captured
+/// constant; the rest of the capture is unaffected.
+void capture_constant_step(const std::function<void(BindingCapture&)>& step);
 
 /// Adds the primes of `moduli` the capture does not hold yet, each with its
 /// root of unity `roots[i]`, after those it holds. Throws when `ring_dim`
@@ -62,6 +83,11 @@ void add_moduli(BindingCapture& capture, std::uint64_t ring_dim, const std::vect
 /// capture step: any label it cannot record whole fails the returned capture,
 /// with a warning.
 BindingCapture with_binding_labels(BindingCapture capture);
+
+/// `capture` with its captured constants added to the record when the record
+/// stays valid with them. When it does not, with a warning, `capture` as it
+/// is: its inputs, keys and outputs are written without the constants.
+BindingCapture with_captured_constants(BindingCapture capture);
 
 /// The files write_binding_files wrote, relative to its directory; empty for
 /// one it did not write.
