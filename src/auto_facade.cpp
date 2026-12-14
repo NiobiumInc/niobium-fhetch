@@ -755,7 +755,8 @@ static size_t capture_dcrt_polys(Compiler& compiler,
 // MultByMonomialInPlace for plaintext-like DCRTPolys constructed on-the-fly
 // inside a recorded operation. Mirrors niobium-compiler's
 // openfhe_cprobe_save_dcrt_poly, which tags the poly as input via
-// tag_input<DCRTPoly>.
+// tag_input<DCRTPoly>. Each capture is also recorded in the binding record as
+// const:op:<n>, numbered from 0 in each recording.
 //
 // The parameter is a void* so the forward declaration in compiler_internal.h
 // doesn't drag OpenFHE headers into probes.cpp.
@@ -787,6 +788,8 @@ void save_dcrt_poly_as_input(const void* dcrt_poly_ptr) {
     // so that towers skipped above -- those with no FHETCH address -- are
     // skipped on the wire too, keeping the two arrays the same length.
     std::vector<std::pair<uint64_t, std::vector<uint64_t>>> proxy_elements;
+    // Its towers for the binding record, as const:op:<n>.
+    detail::ObjectTowers constant;
     const auto& towers = dcrt->GetAllElements();
     size_t zero_count = 0;
     for (const auto & poly : towers) {
@@ -798,6 +801,7 @@ void save_dcrt_poly_as_input(const void* dcrt_poly_ptr) {
         addr_ids.push_back(fhetch_addr);
 
         uint64_t modulus = poly.GetModulus().ConvertToInt();
+        constant.add(0, modulus, fhetch_addr);
         size_t n = poly.GetLength();
         std::vector<uint64_t> vals(n);
         const auto& vec = poly.GetValues();
@@ -814,6 +818,7 @@ void save_dcrt_poly_as_input(const void* dcrt_poly_ptr) {
 
         proxy_elements.emplace_back(modulus, std::move(vals));
     }
+    detail::capture_binding_constant(g_stored_cc, detail::ConstantSource::Operation, constant);
 
     if (capture_debug_enabled()) {
         std::cout << "[NIOBIUM] captured " << name << ": " << towers.size()
