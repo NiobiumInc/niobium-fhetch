@@ -54,6 +54,14 @@ enum class NumberType { Integer, NonInteger };
 /// Evaluation: frequency-domain (NTT/FFT point values).
 enum class Format { Coefficient, Evaluation };
 
+/// How long a tagged input's values hold.
+/// PerRequest: they may change from one serve of the program to the next (the
+/// default, and what an input tagged without a scope is).
+/// Fixed: they are the same in every serve (model weights, a database), so a
+/// replay that serves the program again may keep them on the device. A
+/// recorder writes a Fixed input as "scope": "fixed" in its inputs index.
+enum class InputScope { PerRequest, Fixed };
+
 // ============================================================================
 // Type aliases
 // ============================================================================
@@ -412,6 +420,18 @@ void tag_output(const std::string& name, const SRPArray& arr);
 
 /// Mark all elements of an MRP array as named inputs.
 void tag_input(const std::string& name, const MRPArray& arr);
+
+/// The same four, tagged with a scope. Without one an input is
+/// InputScope::PerRequest, as the overloads above tag it. The recorder writes
+/// a Fixed input as "scope": "fixed" in its inputs index entry, and writes no
+/// scope for a per-request one. One name takes one scope until the next
+/// reset_for_epoch(), and a Fixed name may not contain '.' (a replay finds a
+/// fixed input's values by the name in their labels); either is refused with
+/// std::runtime_error naming the input, before anything is recorded.
+void tag_input(const std::string& name, const Polynomial& p, InputScope scope);
+void tag_input(const std::string& name, const MRP& m, InputScope scope);
+void tag_input(const std::string& name, const SRPArray& arr, InputScope scope);
+void tag_input(const std::string& name, const MRPArray& arr, InputScope scope);
 
 /// Mark all elements of an MRP array as named outputs.
 void tag_output(const std::string& name, const MRPArray& arr);

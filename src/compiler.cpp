@@ -163,6 +163,9 @@ struct Compiler::Impl {
         // file-backed input (e.g. a made plaintext); skip the staleness check.
         std::string source_path;
         int64_t source_mtime = 0;
+        // Tagged InputScope::Fixed (set_input_fixed); written to inputs.json
+        // as "scope": "fixed", and nothing when false.
+        bool fixed = false;
         std::vector<PolyElement> elements;
         // Array-element boundaries for SRPArray / MRPArray. element_starts[i]
         // is the index into `elements` where array position i begins. For
@@ -660,6 +663,13 @@ void Compiler::store_input_element(const std::string& input_name,
         rec.elements.push_back({addr_id, modulus, {}});
     else
         rec.elements.push_back({addr_id, modulus, values});
+}
+
+void Compiler::set_input_fixed(const std::string& input_name) {
+    auto it = impl_->captured_input_index.find(input_name);
+    if (it == impl_->captured_input_index.end())
+        return;  // no record yet — nothing to annotate
+    impl_->captured_inputs[it->second].fixed = true;
 }
 
 void Compiler::set_input_source(const std::string& input_name,
@@ -1408,6 +1418,10 @@ void Compiler::write_replay_json() {
                 idx["source_path"] = input.source_path;
                 idx["source_mtime"] = input.source_mtime;
             }
+            // Written only for a fixed input, as niobium-compiler writes it,
+            // so that a recording with no fixed input is byte-identical to
+            // one made before scopes existed.
+            if (input.fixed) idx["scope"] = "fixed";
             inputs_arr.push_back(idx);
         }
         inputs_index["inputs"] = inputs_arr;

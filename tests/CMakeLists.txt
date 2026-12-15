@@ -124,3 +124,9 @@ set_openfhe_rpath(ntt_omega_test)
 add_executable(replay_out_test replay_out/test.cpp)
 target_link_libraries(replay_out_test PRIVATE niobium_fhetch)
 set_openfhe_rpath(replay_out_test)
+
+# An input's scope (tag_input with an InputScope) reaches the inputs index.
+add_executable(input_scope_test input_scope/test.cpp)
+target_link_libraries(input_scope_test PRIVATE niobium_fhetch)
+target_include_directories(input_scope_test PRIVATE ${JSON_INCLUDE_DIR})
+set_openfhe_rpath(input_scope_test)

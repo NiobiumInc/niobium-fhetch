@@ -188,11 +188,18 @@ struct InputEntry {
     MRP mrp;
     MRPArray mrpa;
     SRPArray srpa;
+    InputScope scope = InputScope::PerRequest;
 };
 
 static std::vector<InputEntry>& input_registry() {
     static std::vector<InputEntry> registry;
     return registry;
+}
+
+// The scope each name in input_registry() was tagged with; cleared with it.
+static std::unordered_map<std::string, InputScope>& input_scopes() {
+    static std::unordered_map<std::string, InputScope> scopes;
+    return scopes;
 }
 
 // ============================================================================
@@ -537,6 +544,7 @@ MRPArrayImpl* MRPArray::impl() const { return impl_.get(); }
 void reset_for_epoch() {
     next_address_.store(0, std::memory_order_relaxed);
     input_registry().clear();
+    input_scopes().clear();
     probe_registry().clear();
     // next_address_ rolls back to 0, so the prior epoch's entries would
     // shadow this epoch's first-write-wins inserts.
@@ -549,25 +557,55 @@ void reset_for_epoch() {
 // INPUT / OUTPUT TAGGING
 // ============================================================================
 
-void tag_input(const std::string& name, const Polynomial& p) {
-    InputEntry e; e.name = name; e.kind = InputEntry::POLY; e.poly = p;
+namespace {
+
+const char* input_scope_name(InputScope scope) {
+    return scope == InputScope::Fixed ? "InputScope::Fixed" : "InputScope::PerRequest";
+}
+
+// Refuses, before anything is recorded, a Fixed name containing '.' and a
+// name tagged before (since the last reset_for_epoch) with the other scope.
+void claim_input_scope(const std::string& name, InputScope scope) {
+    if (scope == InputScope::Fixed && name.find('.') != std::string::npos)
+        throw std::runtime_error("tag_input('" + name +
+                                 "'): an input tagged InputScope::Fixed may not have a '.' in its name");
+    const auto [known, fresh] = input_scopes().emplace(name, scope);
+    if (!fresh && known->second != scope)
+        throw std::runtime_error("tag_input('" + name + "'): tagged " + input_scope_name(scope) +
+                                 ", but it was tagged " + input_scope_name(known->second) +
+                                 " before; one input name takes one scope");
+}
+
+}  // namespace
+
+void tag_input(const std::string& name, const Polynomial& p, InputScope scope) {
+    claim_input_scope(name, scope);
+    InputEntry e; e.name = name; e.kind = InputEntry::POLY; e.poly = p; e.scope = scope;
     input_registry().push_back(std::move(e));
 }
 
-void tag_input(const std::string& name, const MRP& m) {
-    InputEntry e; e.name = name; e.kind = InputEntry::MRP_KIND; e.mrp = m;
+void tag_input(const std::string& name, const MRP& m, InputScope scope) {
+    claim_input_scope(name, scope);
+    InputEntry e; e.name = name; e.kind = InputEntry::MRP_KIND; e.mrp = m; e.scope = scope;
     input_registry().push_back(std::move(e));
 }
 
-void tag_input(const std::string& name, const MRPArray& arr) {
-    InputEntry e; e.name = name; e.kind = InputEntry::MRPA; e.mrpa = arr;
+void tag_input(const std::string& name, const MRPArray& arr, InputScope scope) {
+    claim_input_scope(name, scope);
+    InputEntry e; e.name = name; e.kind = InputEntry::MRPA; e.mrpa = arr; e.scope = scope;
     input_registry().push_back(std::move(e));
 }
 
-void tag_input(const std::string& name, const SRPArray& arr) {
-    InputEntry e; e.name = name; e.kind = InputEntry::SRPA; e.srpa = arr;
+void tag_input(const std::string& name, const SRPArray& arr, InputScope scope) {
+    claim_input_scope(name, scope);
+    InputEntry e; e.name = name; e.kind = InputEntry::SRPA; e.srpa = arr; e.scope = scope;
     input_registry().push_back(std::move(e));
 }
+
+void tag_input(const std::string& name, const Polynomial& p) { tag_input(name, p, InputScope::PerRequest); }
+void tag_input(const std::string& name, const MRP& m) { tag_input(name, m, InputScope::PerRequest); }
+void tag_input(const std::string& name, const MRPArray& arr) { tag_input(name, arr, InputScope::PerRequest); }
+void tag_input(const std::string& name, const SRPArray& arr) { tag_input(name, arr, InputScope::PerRequest); }
 
 void tag_output(const std::string& name, const Polynomial& p) {
     niobium::detail::trace_writer().comment(
@@ -1675,6 +1713,9 @@ void sync_fhetch_state_to_compiler() {
             }
             break;
         }
+        // After the switch: an input with no modulus-bearing residue has no
+        // record, and set_input_fixed leaves it so.
+        if (e.scope == InputScope::Fixed) cc.set_input_fixed(e.name);
     }
 
     // ---- Outputs ----

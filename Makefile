@@ -407,6 +407,10 @@ test-replay-out-release: build-release ## replay_project scopes nbcc_fhetch_repl
 	$(call set-build-config,Release,build)
 	$(BUILD_DIR)/tests/replay_out_test
 
+test-input-scope-release: build-release ## tag_input's InputScope reaches the inputs index, and only there (Release)
+	$(call set-build-config,Release,build)
+	$(BUILD_DIR)/tests/input_scope_test
+
 # ==============================================================================
 # test-release — everything that currently passes
 # ==============================================================================
@@ -423,7 +427,8 @@ test-release: \
     test-roundtrip-trace-format-release \
     test-roundtrip-plaintext-add-release \
     test-ntt-omega-release \
-    test-replay-out-release  ## Run all currently-passing Release tests
+    test-replay-out-release \
+    test-input-scope-release  ## Run all currently-passing Release tests
 
 # Python bindings dev/smoke targets (config/build + roundtrip tests) live in
 # their own makefile, mirroring bindings/python/CMakeLists.txt. Shares this file's
