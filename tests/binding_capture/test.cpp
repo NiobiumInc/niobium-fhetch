@@ -35,6 +35,8 @@
  *    capture_crypto_context();
  *  - a constant gives the record primes only when it has no others: one
  *    captured before any input, under another context, leaves the input's;
+ *  - a polynomial OpenFHE captures while it has recording paused is recorded,
+ *    and the trace reads it; one saved before start() is not;
  *  - a polynomial captured twice is recorded once, under its first number,
  *    and one of bootstrapping's plaintexts captured inside an operation
  *    stays const:boot:<n>.
@@ -525,6 +527,38 @@ int main() {
               holds_constants(stale, {ops[0]}, binding::op_constant_label),
           "a constant captured before any input, under an earlier recording's context, leaves the record its "
           "input, output and primes, and is recorded");
+
+    // A constant OpenFHE captures itself: MultByMonomial saves its monomial
+    // while it has recording paused, then multiplies by it once recording
+    // resumes. A polynomial saved before start() is not the cycle's.
+    compiler.reset();
+    init();
+    compiler.set_program_info("binding_capture_monomial", "1.0", "a monomial OpenFHE captures");
+    compiler.set_program_directory(dir / "monomial");
+    compiler.capture_crypto_context(cc);
+    compiler.tag_input("x", x);
+    niobium::detail::save_dcrt_poly_as_input(ops[0]);
+    compiler.start();
+    const auto shifted = cc->GetScheme()->MultByMonomial(x, 1);
+    compiler.probe("y", shifted);
+    compiler.stop();
+    {
+        const auto monomial = record_written();
+        const auto* constant = monomial.find("const:op:0");
+        check(count_kind(monomial, binding::Kind::Constant) == 1 && constant != nullptr &&
+                  constant->runs != expected_runs(monomial, {ops[0]}),
+              "a monomial MultByMonomial captures while paused is const:op:0, and a polynomial saved before "
+              "start() is not recorded");
+        nlohmann::json monomial_replay;
+        std::ifstream(compiler.get_program_directory() / "fhetch_replay.json") >> monomial_replay;
+        const auto trace = niobium::fhetch::read_fhetch_file(compiler.get_program_directory() /
+                                                             monomial_replay.at("program_name").get<std::string>());
+        std::set<std::uint64_t> read;
+        for (const auto& inst : trace.program.instructions) read.insert({inst.src1, inst.src2});
+        const auto limbs = constant != nullptr ? addresses(*constant) : std::set<std::uint64_t>{};
+        check(trace.ok && !limbs.empty() && std::includes(read.begin(), read.end(), limbs.begin(), limbs.end()),
+              "and the trace reads all " + std::to_string(limbs.size()) + " of its limbs");
+    }
 
     // One polynomial captured twice: the first capture is recorded, the second
     // keeps its number and has no object, and bootstrapping's constants stay.
