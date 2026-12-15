@@ -451,6 +451,11 @@ class Compiler {
     void set_input_source(const std::string &input_name,
                           const std::string &source_path);
 
+    // Record that a captured input keeps its values from one serve to the
+    // next (fhetch::tag_input with InputScope::Fixed): inputs.json lists it
+    // with "scope": "fixed". No-op if `input_name` has no captured record yet.
+    void set_input_fixed(const std::string &input_name);
+
   private:
     void write_replay_json(const detail::BindingFiles& binding_files);
     void write_replay_outputs();

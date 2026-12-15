@@ -174,3 +174,9 @@ add_executable(binding_labels_test binding_labels/test.cpp)
 target_link_libraries(binding_labels_test PRIVATE niobium_fhetch)
 target_include_directories(binding_labels_test PRIVATE ${JSON_INCLUDE_DIR})
 set_openfhe_rpath(binding_labels_test)
+
+# An input's scope (tag_input with an InputScope) reaches the inputs index.
+add_executable(input_scope_test input_scope/test.cpp)
+target_link_libraries(input_scope_test PRIVATE niobium_fhetch)
+target_include_directories(input_scope_test PRIVATE ${JSON_INCLUDE_DIR})
+set_openfhe_rpath(input_scope_test)
