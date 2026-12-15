@@ -24,6 +24,8 @@
  */
 #pragma once
 
+#include "binding_files.h"
+
 #include "openfhe.h"
 
 #include <cstddef>
@@ -74,6 +76,17 @@ void capture_binding_output(const std::string& name, const lbcrypto::Ciphertext<
 /// only one registered. nullopt when there is none, or when the capture failed
 /// (several tags and no input to choose between them fails it).
 std::optional<std::string> binding_key_tag();
+
+/// A constant of one big polynomial, as `const:boot:<n>` or `const:op:<n>`
+/// (boot_constant_label, op_constant_label), numbered from 0 in capture order
+/// within its source: bootstrapping's for each crypto context captured, an
+/// operation's in each recording cycle (BindingCapture). A constant the trace
+/// reads no tower of keeps its number but is not recorded. `cc`, when given,
+/// supplies the primes of a record whose only objects are constants; the
+/// capture's record itself is left alone. A constant that cannot be recorded
+/// drops them all (capture_constant_step, with_captured_constants).
+void capture_binding_constant(const lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& cc, ConstantSource source,
+                              const ObjectTowers& towers);
 
 /// A key of the client's tag under `label` (relin_key_label, galois_key_label).
 void capture_binding_key(const lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& cc, const std::string& label,

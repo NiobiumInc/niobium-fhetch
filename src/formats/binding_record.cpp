@@ -261,6 +261,10 @@ std::optional<std::uint64_t> galois_element_of(std::string_view label) noexcept 
     return value;
 }
 
+std::string boot_constant_label(std::uint64_t n) { return make_label(Kind::Constant, "boot:" + std::to_string(n)); }
+
+std::string op_constant_label(std::uint64_t n) { return make_label(Kind::Constant, "op:" + std::to_string(n)); }
+
 // --- Comparison -------------------------------------------------------------------
 
 bool operator==(const Run& a, const Run& b) noexcept {

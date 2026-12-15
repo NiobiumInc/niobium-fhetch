@@ -30,6 +30,7 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -50,6 +51,10 @@ void warn(const std::string& what) {
 // What a failed capture costs the program, said with every warning of one.
 constexpr const char* kNoUploads =
     "; the program gets no binding record or output metadata, so it will not accept uploads";
+
+// What a failed constant costs the program, said with every warning of one.
+constexpr const char* kNoConstants =
+    "; the binding record leaves out the recording's constants, and keeps its inputs, keys and outputs";
 
 // One labelled object: its big polynomials' tag_label calls, by big polynomial.
 using BigPolys = std::map<std::size_t, const rec::LabelledPolynomial*>;
@@ -242,6 +247,28 @@ void add_labelled_metadata(BindingCapture& capture, const std::map<std::string, 
     }
 }
 
+// Adds `constant` to the record, its primes as the record's indices.
+void add_constant(BindingCapture& capture, const CapturedConstant& constant) {
+    std::vector<binding::Limb> limbs;
+    limbs.reserve(constant.towers.size());
+    for (const auto& tower : constant.towers) {
+        const auto it = capture.modulus_index.find(tower.modulus);
+        if (it == capture.modulus_index.end())
+            throw std::runtime_error(constant.label + " has modulus " + std::to_string(tower.modulus) +
+                                     ", which is not among the program's moduli");
+        limbs.push_back(binding::Limb{0, it->second, tower.address});
+    }
+    capture.record.add_object(constant.label, Kind::Constant, 1, limbs);
+}
+
+// The constant's towers as (modulus, address) pairs, one after another.
+std::vector<std::uint64_t> tower_key(const CapturedConstant& constant) {
+    std::vector<std::uint64_t> key;
+    key.reserve(2 * constant.towers.size());
+    for (const auto& tower : constant.towers) key.insert(key.end(), {tower.modulus, tower.address});
+    return key;
+}
+
 }  // namespace
 
 void capture_step(const char* what, const std::function<void(BindingCapture&)>& step) {
@@ -252,6 +279,19 @@ void capture_step(const char* what, const std::function<void(BindingCapture&)>& 
     } catch (const std::exception& e) {
         warn(std::string(what) + ": " + e.what() + kNoUploads);
         capture.failed = true;
+    }
+}
+
+void capture_constant_step(ConstantSource source, const std::function<void(CapturedConstants&)>& step) {
+    auto& capture = binding_capture();
+    auto& constants = source == ConstantSource::Bootstrap ? capture.boot_constants : capture.op_constants;
+    if (capture.failed || constants.failed) return;
+    try {
+        step(constants);
+    } catch (const std::exception& e) {
+        warn(std::string("constants: ") + e.what() + kNoConstants);
+        constants.objects.clear();
+        constants.failed = true;
     }
 }
 
@@ -294,6 +334,37 @@ BindingCapture with_binding_labels(BindingCapture capture) {
         capture.failed = true;
     }
     return capture;
+}
+
+BindingCapture with_captured_constants(BindingCapture capture) {
+    const auto& boot = capture.boot_constants;
+    const auto& op = capture.op_constants;
+    if (capture.failed || boot.failed || op.failed || (boot.objects.empty() && op.objects.empty())) return capture;
+    try {
+        capture.record.validate();
+    } catch (const std::exception&) {
+        return capture;  // invalid without the constants: write_binding_files says why
+    }
+    auto merged = capture;
+    try {
+        for (const auto* constants : {&boot, &op}) {
+            const auto& primes = constants->primes;
+            if (merged.record.ring_dim == 0 && primes.ring_dim != 0)
+                add_moduli(merged, primes.ring_dim, primes.moduli, primes.roots);
+        }
+        // A polynomial captured again, as a second operation capture or a
+        // bootstrapping plaintext captured inside an operation, holds the
+        // limbs of its first capture: it keeps its number and has no object.
+        std::set<std::vector<std::uint64_t>> recorded;
+        for (const auto* constants : {&boot, &op})
+            for (const auto& constant : constants->objects)
+                if (recorded.insert(tower_key(constant)).second) add_constant(merged, constant);
+        merged.record.validate();
+    } catch (const std::exception& e) {
+        warn(std::string("constants: ") + e.what() + kNoConstants);
+        return capture;
+    }
+    return merged;
 }
 
 BindingFiles write_binding_files(const BindingCapture& capture, const std::filesystem::path& dir,

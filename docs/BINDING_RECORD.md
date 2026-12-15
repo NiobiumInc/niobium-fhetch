@@ -45,7 +45,20 @@ limits.
   Galois element `g`. No other key name is valid.
 - `const:boot:<n>` and `const:op:<n>` are constants the system captures (from
   bootstrapping, and from inside other operations), numbered from 0 in capture
-  order within each prefix.
+  order within each prefix. The recorder records each plaintext of a
+  bootstrapping precomputation as one `const:boot:<n>`, numbered from 0 each
+  time the crypto context is captured, so every recording under that context
+  has the same ones.
+  It records each polynomial it captures inside an operation as one
+  `const:op:<n>`, numbered from 0 in each recording: from `start()`, and from
+  `stop_epoch()` for the next epoch.
+- A constant keeps its number but has no object when the trace reads none of
+  its limbs, or when its limbs are an earlier constant's, bootstrapping's
+  first. Numbers can therefore skip: `const:op:0` and `const:op:2` without
+  `const:op:1`.
+- A recording whose captured constants cannot all be recorded, such as one at
+  an address another object holds, has none of them in its record, and its
+  other objects are unchanged.
 - Numbers (`<degree>`, `<g>`, `<n>`) are decimal without leading zeros, so one object has
   one label.
 - A label's prefix matches its object's kind.
@@ -71,8 +84,9 @@ on them.
 - Digit `j` is the `j`-th partition of Q's primes, in Q's order, under hybrid key
   switching with the program's digit count. A key built with another partition
   does not bind: its big polynomials miss limbs the record needs.
-- A key's big polynomials are over Q·P; a ciphertext's and a constant's over the
-  primes of Q its level keeps.
+- A key's big polynomials are over Q·P; a ciphertext's over the primes of Q its
+  level keeps. A constant's are over the primes it was built with, which may
+  include P's: a bootstrapping precomputation's plaintexts do.
 
 ## Conventions
 

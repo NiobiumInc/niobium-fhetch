@@ -386,6 +386,9 @@ bool Compiler::start() {
     // multi-cycle drivers don't leak prior recordings forward.
     trace().clear();
     niobium::fhetch::reset_for_epoch();
+    // An operation's constants are its cycle's; bootstrapping's stay with
+    // the crypto context, whose hook captures them once.
+    impl_->binding.op_constants = {};
 
     impl_->running = true;
     impl_->stopped = false;
@@ -425,9 +428,11 @@ bool Compiler::stop() {
     // The binding record and output metadata (docs/BINDING_RECORD.md), so data
     // from a client that never ran the program (a labelled NBBF upload) can be
     // bound by label instead of by .ids position, and results rebuilt. The
-    // IR builder's labels are this cycle's alone, so they go into a copy.
-    const auto binding_files =
-        detail::write_binding_files(detail::with_binding_labels(impl_->binding), dir, impl_->full_program_name());
+    // IR builder's labels are this cycle's alone, so they go into a copy. The
+    // constants captured from OpenFHE join that copy last, and only when the
+    // record stays valid with them.
+    const auto binding_files = detail::write_binding_files(
+        detail::with_captured_constants(detail::with_binding_labels(impl_->binding)), dir, impl_->full_program_name());
 
     // Write fhetch_replay.json with inputs, outputs, and modulus table
     write_replay_json(binding_files);
@@ -809,6 +814,7 @@ bool Compiler::stop_epoch() {
 
     // Reset for next epoch
     trace().clear();
+    impl_->binding.op_constants = {};
     impl_->epoch_id++;
     trace().start_recording();
     return true;

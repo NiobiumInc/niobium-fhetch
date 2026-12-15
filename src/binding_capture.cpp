@@ -36,32 +36,36 @@ namespace {
 using binding::Kind;
 using lbcrypto::DCRTPoly;
 
-// ring_dim, then Q's primes followed by P's, each with the root of unity its
-// NTT uses, taken once from the program's crypto context: an object under
-// another context's primes then fails add_object.
-void set_params(BindingCapture& capture, const lbcrypto::CryptoContext<DCRTPoly>& cc) {
-    if (capture.record.ring_dim != 0) return;
+// The ring dimension, then Q's primes followed by P's, each with the root of
+// unity its NTT uses.
+ContextPrimes context_primes(const lbcrypto::CryptoContext<DCRTPoly>& cc) {
     const auto rns = std::dynamic_pointer_cast<lbcrypto::CryptoParametersRNS>(cc->GetCryptoParameters());
     if (!rns) throw std::runtime_error("only RNS schemes are supported");
-    std::vector<std::uint64_t> moduli;
-    std::vector<std::uint64_t> roots;
+    ContextPrimes primes;
+    primes.ring_dim = cc->GetRingDimension();
     const auto add_towers = [&](const std::shared_ptr<lbcrypto::ILDCRTParams<lbcrypto::BigInteger>>& params) {
         if (!params) return;
         for (const auto& tower : params->GetParams()) {
-            moduli.push_back(tower->GetModulus().ConvertToInt());
-            roots.push_back(tower->GetRootOfUnity().ConvertToInt());
+            primes.moduli.push_back(tower->GetModulus().ConvertToInt());
+            primes.roots.push_back(tower->GetRootOfUnity().ConvertToInt());
         }
     };
     add_towers(cc->GetElementParams());
     add_towers(rns->GetParamsP());
-    add_moduli(capture, cc->GetRingDimension(), moduli, roots);
+    return primes;
 }
 
-// Records `label`, of `big_polys` big polynomials, from the towers the walk
-// gave addresses; replaces an object of the same label.
-void add_object(BindingCapture& capture, const std::string& label, Kind kind, std::size_t big_polys,
-                const ObjectTowers& towers) {
-    if (big_polys > UINT16_MAX) throw std::runtime_error(label + " has more than 65535 big polynomials");
+// The record's primes, taken once from the program's crypto context: an
+// object under another context's primes then fails add_object.
+void set_params(BindingCapture& capture, const lbcrypto::CryptoContext<DCRTPoly>& cc) {
+    if (capture.record.ring_dim != 0) return;
+    const auto primes = context_primes(cc);
+    add_moduli(capture, primes.ring_dim, primes.moduli, primes.roots);
+}
+
+// The limbs of `label` from the towers the walk gave addresses.
+std::vector<binding::Limb> limbs_from_towers(const BindingCapture& capture, const std::string& label,
+                                             const ObjectTowers& towers) {
     std::vector<binding::Limb> limbs;
     limbs.reserve(towers.towers.size());
     for (const auto& tower : towers.towers) {
@@ -71,6 +75,15 @@ void add_object(BindingCapture& capture, const std::string& label, Kind kind, st
                                      ", which is not among the program's moduli");
         limbs.push_back(binding::Limb{static_cast<std::uint16_t>(tower.big_poly), it->second, tower.address});
     }
+    return limbs;
+}
+
+// Records `label`, of `big_polys` big polynomials, from the towers the walk
+// gave addresses; replaces an object of the same label.
+void add_object(BindingCapture& capture, const std::string& label, Kind kind, std::size_t big_polys,
+                const ObjectTowers& towers) {
+    if (big_polys > UINT16_MAX) throw std::runtime_error(label + " has more than 65535 big polynomials");
+    const auto limbs = limbs_from_towers(capture, label, towers);
     capture.record.remove_object(label);
     capture.record.add_object(label, kind, static_cast<std::uint16_t>(big_polys), limbs);
 }
@@ -115,6 +128,23 @@ std::optional<std::string> binding_key_tag() {
         if (!tags.empty()) tag = *tags.begin();
     });
     return tag;
+}
+
+void capture_binding_constant(const lbcrypto::CryptoContext<DCRTPoly>& cc, ConstantSource source,
+                              const ObjectTowers& towers) {
+    // The record itself is left alone: a constant must not give it primes
+    // that its inputs, keys or outputs then fail against.
+    capture_constant_step(source, [&](CapturedConstants& constants) {
+        if (cc && constants.primes.ring_dim == 0) constants.primes = context_primes(cc);
+        const auto n = constants.next++;
+        auto label = source == ConstantSource::Bootstrap ? binding::boot_constant_label(n)
+                                                         : binding::op_constant_label(n);
+        if (towers.towers.empty()) return;  // the trace reads none of it
+        CapturedConstant constant{std::move(label), {}};
+        constant.towers.reserve(towers.towers.size());
+        for (const auto& tower : towers.towers) constant.towers.push_back(ConstantTower{tower.modulus, tower.address});
+        constants.objects.push_back(std::move(constant));
+    });
 }
 
 void capture_binding_key(const lbcrypto::CryptoContext<DCRTPoly>& cc, const std::string& label,
