@@ -45,10 +45,17 @@ limits.
   Galois element `g`. No other key name is valid.
 - `const:boot:<n>` and `const:op:<n>` are constants the system captures (from
   bootstrapping, and from inside other operations), numbered from 0 in capture
-  order within each prefix, in each recording. The recorder records each
-  plaintext of a bootstrapping precomputation as one `const:boot:<n>`, and
-  each polynomial it captures inside an operation as one `const:op:<n>`. A
-  constant the trace reads no limb of keeps its number and has no object.
+  order within each prefix. The recorder records each plaintext of a
+  bootstrapping precomputation as one `const:boot:<n>`, numbered from 0 each
+  time the crypto context is captured, so every recording under that context
+  has the same ones.
+  It records each polynomial it captures inside an operation as one
+  `const:op:<n>`, numbered from 0 in each recording: from `start()`, and from
+  `stop_epoch()` for the next epoch.
+- A constant keeps its number but has no object when the trace reads none of
+  its limbs, or when its limbs are an earlier constant's, bootstrapping's
+  first. Numbers can therefore skip: `const:op:0` and `const:op:2` without
+  `const:op:1`.
 - A recording whose captured constants cannot all be recorded, such as one at
   an address another object holds, has none of them in its record, and its
   other objects are unchanged.
