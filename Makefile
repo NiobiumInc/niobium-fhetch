@@ -483,6 +483,10 @@ test-binding-labels-release: build-release ## The recorder writes the binding la
 	$(call set-build-config,Release,build)
 	$(BUILD_DIR)/tests/binding_labels_test
 
+test-input-scope-release: build-release ## tag_input's InputScope reaches the inputs index, and only there (Release)
+	$(call set-build-config,Release,build)
+	$(BUILD_DIR)/tests/input_scope_test
+
 test-replay-out-release: build-release ## replay_project scopes nbcc_fhetch_replay's --out to the project dir (Release)
 	$(call set-build-config,Release,build)
 	$(BUILD_DIR)/tests/replay_out_test
@@ -508,7 +512,8 @@ test-release: \
     test-fhetch-core-release \
     test-binding-formats-release \
     test-binding-capture-release \
-    test-binding-labels-release  ## Run all currently-passing Release tests
+    test-binding-labels-release \
+    test-input-scope-release  ## Run all currently-passing Release tests
 
 # Python bindings dev/smoke targets (config/build + roundtrip tests) live in
 # their own makefile, mirroring bindings/python/CMakeLists.txt. Shares this file's

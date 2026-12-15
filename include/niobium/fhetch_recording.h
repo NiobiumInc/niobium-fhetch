@@ -51,6 +51,8 @@ namespace niobium::fhetch::recording {
 struct TaggedEntry {
     std::string name;
     std::variant<Polynomial, MRP, MRPArray, SRPArray> value;
+    /// The scope a tag_input gave; always PerRequest for an output.
+    InputScope scope = InputScope::PerRequest;
 };
 
 /// The tagged inputs and outputs, in tagging order. Cleared by reset_for_epoch().

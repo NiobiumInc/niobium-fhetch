@@ -52,6 +52,7 @@ void sync_fhetch_state_to_compiler() {
                                    recording::polynomial_address(*r.poly), *r.modulus,
                                    recording::values_or_zeros(*r.poly));
         });
+        if (entry.scope == niobium::fhetch::InputScope::Fixed) cc.set_input_fixed(entry.name);
     }
     // An output without a known modulus is still recorded (modulus 0), so
     // downstream consumers can at least emit a template.

@@ -180,6 +180,12 @@ static std::vector<InputEntry>& input_registry() {
     return registry;
 }
 
+// The scope each name in input_registry() was tagged with; cleared with it.
+static std::unordered_map<std::string, InputScope>& input_scopes() {
+    static std::unordered_map<std::string, InputScope> scopes;
+    return scopes;
+}
+
 // One entry per tag_label / tag_output_metadata call (fhetch_recording.h).
 static std::vector<recording::LabelledPolynomial>& label_registry() {
     static std::vector<recording::LabelledPolynomial> registry;
@@ -548,6 +554,7 @@ MRPArrayImpl* MRPArray::impl() const { return impl_.get(); }
 void reset_for_epoch() {
     next_address_.store(0, std::memory_order_relaxed);
     input_registry().clear();
+    input_scopes().clear();
     probe_registry().clear();
     label_registry().clear();
     output_metadata_registry().clear();
@@ -587,10 +594,40 @@ void tag_output_metadata(const std::string& label, double scaling_factor, uint32
 // INPUT / OUTPUT TAGGING
 // ============================================================================
 
-void tag_input(const std::string& name, const Polynomial& p) { input_registry().push_back({name, p}); }
-void tag_input(const std::string& name, const MRP& m) { input_registry().push_back({name, m}); }
-void tag_input(const std::string& name, const MRPArray& arr) { input_registry().push_back({name, arr}); }
-void tag_input(const std::string& name, const SRPArray& arr) { input_registry().push_back({name, arr}); }
+namespace {
+
+const char* input_scope_name(InputScope scope) {
+    return scope == InputScope::Fixed ? "InputScope::Fixed" : "InputScope::PerRequest";
+}
+
+// Refuses, before anything is recorded, a Fixed name containing '.' and a
+// name tagged before (since the last reset_for_epoch) with the other scope.
+void claim_input_scope(const std::string& name, InputScope scope) {
+    if (scope == InputScope::Fixed && name.find('.') != std::string::npos)
+        throw std::runtime_error("tag_input('" + name + "'): an input tagged InputScope::Fixed may not have a '.' in its name");
+    const auto [known, fresh] = input_scopes().emplace(name, scope);
+    if (!fresh && known->second != scope)
+        throw std::runtime_error("tag_input('" + name + "'): tagged " + input_scope_name(scope) + ", but it was tagged " +
+                                 input_scope_name(known->second) + " before; one input name takes one scope");
+}
+
+template <class T>
+void tag_scoped_input(const std::string& name, const T& value, InputScope scope) {
+    claim_input_scope(name, scope);
+    input_registry().push_back({name, value, scope});
+}
+
+}  // namespace
+
+void tag_input(const std::string& name, const Polynomial& p) { tag_scoped_input(name, p, InputScope::PerRequest); }
+void tag_input(const std::string& name, const MRP& m) { tag_scoped_input(name, m, InputScope::PerRequest); }
+void tag_input(const std::string& name, const MRPArray& arr) { tag_scoped_input(name, arr, InputScope::PerRequest); }
+void tag_input(const std::string& name, const SRPArray& arr) { tag_scoped_input(name, arr, InputScope::PerRequest); }
+
+void tag_input(const std::string& name, const Polynomial& p, InputScope scope) { tag_scoped_input(name, p, scope); }
+void tag_input(const std::string& name, const MRP& m, InputScope scope) { tag_scoped_input(name, m, scope); }
+void tag_input(const std::string& name, const MRPArray& arr, InputScope scope) { tag_scoped_input(name, arr, scope); }
+void tag_input(const std::string& name, const SRPArray& arr, InputScope scope) { tag_scoped_input(name, arr, scope); }
 
 void tag_output(const std::string& name, const Polynomial& p) {
     recording::trace_writer().comment("output " + name + " %" + std::to_string(p.impl()->address));
