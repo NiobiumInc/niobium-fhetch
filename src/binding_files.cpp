@@ -30,6 +30,7 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -260,6 +261,14 @@ void add_constant(BindingCapture& capture, const CapturedConstant& constant) {
     capture.record.add_object(constant.label, Kind::Constant, 1, limbs);
 }
 
+// The constant's towers as (modulus, address) pairs, one after another.
+std::vector<std::uint64_t> tower_key(const CapturedConstant& constant) {
+    std::vector<std::uint64_t> key;
+    key.reserve(2 * constant.towers.size());
+    for (const auto& tower : constant.towers) key.insert(key.end(), {tower.modulus, tower.address});
+    return key;
+}
+
 }  // namespace
 
 void capture_step(const char* what, const std::function<void(BindingCapture&)>& step) {
@@ -343,8 +352,13 @@ BindingCapture with_captured_constants(BindingCapture capture) {
             if (merged.record.ring_dim == 0 && primes.ring_dim != 0)
                 add_moduli(merged, primes.ring_dim, primes.moduli, primes.roots);
         }
+        // A polynomial captured again, as a second operation capture or a
+        // bootstrapping plaintext captured inside an operation, holds the
+        // limbs of its first capture: it keeps its number and has no object.
+        std::set<std::vector<std::uint64_t>> recorded;
         for (const auto* constants : {&boot, &op})
-            for (const auto& constant : constants->objects) add_constant(merged, constant);
+            for (const auto& constant : constants->objects)
+                if (recorded.insert(tower_key(constant)).second) add_constant(merged, constant);
         merged.record.validate();
     } catch (const std::exception& e) {
         warn(std::string("constants: ") + e.what() + kNoConstants);
