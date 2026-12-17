@@ -56,8 +56,9 @@ limits.
   its limbs. Numbers can therefore skip: `const:op:0` and `const:op:2` without
   `const:op:1`.
 - A recording whose captured constants cannot all be recorded, such as one at
-  an address another object holds, has none of them in its record, and its
-  other objects are unchanged.
+  an address another object holds, or one under a prime that no input, key or
+  output gives the record, has none of them in its record, and its other
+  objects are unchanged.
 - Numbers (`<degree>`, `<g>`, `<n>`) are decimal without leading zeros, so one object has
   one label.
 - A label's prefix matches its object's kind.

@@ -818,7 +818,7 @@ void save_dcrt_poly_as_input(const void* dcrt_poly_ptr) {
 
         proxy_elements.emplace_back(modulus, std::move(vals));
     }
-    detail::capture_binding_constant(g_stored_cc, detail::ConstantSource::Operation, constant);
+    detail::capture_binding_constant(detail::ConstantSource::Operation, constant);
 
     if (capture_debug_enabled()) {
         std::cout << "[NIOBIUM] captured " << name << ": " << towers.size()
@@ -1012,7 +1012,7 @@ void Compiler::tag_bootstrap_precompute<lbcrypto::CryptoContext<DCRTPoly>>(
             this->store_input_element("bootstrap_precompute", niobium::CapturedKind::SRP,
                                       /*starts_new_element=*/false, fhetch_addr, modulus, vals);
         }
-        detail::capture_binding_constant(cc, detail::ConstantSource::Bootstrap, constant);
+        detail::capture_binding_constant(detail::ConstantSource::Bootstrap, constant);
     };
 
     auto range = [&](size_t from) {

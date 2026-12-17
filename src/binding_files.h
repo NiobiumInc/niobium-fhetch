@@ -50,14 +50,6 @@ struct CapturedConstant {
     std::vector<ConstantTower> towers;
 };
 
-/// A crypto context's ring dimension and primes, Q's then P's, each with the
-/// root of unity its NTT uses.
-struct ContextPrimes {
-    std::uint64_t ring_dim = 0;
-    std::vector<std::uint64_t> moduli;
-    std::vector<std::uint64_t> roots;
-};
-
 /// Where OpenFHE built a constant: bootstrapping's precomputation, or inside
 /// an operation.
 enum class ConstantSource : std::uint8_t { Bootstrap, Operation };
@@ -69,9 +61,6 @@ struct CapturedConstants {
     /// A capture from this source failed: the record gets none of the
     /// constants, from either source.
     bool failed = false;
-    /// The primes of the context the first constant came from: the record's
-    /// when it has no others (its only objects are constants).
-    ContextPrimes primes;
 };
 
 struct BindingCapture {
@@ -117,9 +106,8 @@ void add_moduli(BindingCapture& capture, std::uint64_t ring_dim, const std::vect
 BindingCapture with_binding_labels(BindingCapture capture);
 
 /// `capture` with its captured constants added to the record when the record
-/// stays valid with them, and with their context's primes when it has none.
-/// When it does not, with a warning, `capture` as it is: its inputs, keys and
-/// outputs are written without the constants, and its primes are unchanged.
+/// stays valid with them. When it does not, with a warning, `capture` as it
+/// is: its inputs, keys and outputs are written without the constants.
 BindingCapture with_captured_constants(BindingCapture capture);
 
 /// The files write_binding_files wrote, relative to its directory; empty for

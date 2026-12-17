@@ -81,12 +81,11 @@ std::optional<std::string> binding_key_tag();
 /// (boot_constant_label, op_constant_label), numbered from 0 in capture order
 /// within its source: bootstrapping's for each crypto context captured, an
 /// operation's in each recording cycle (BindingCapture). A constant the trace
-/// reads no tower of keeps its number but is not recorded. `cc`, when given,
-/// supplies the primes of a record whose only objects are constants; the
-/// capture's record itself is left alone. A constant that cannot be recorded
-/// drops them all (capture_constant_step, with_captured_constants).
-void capture_binding_constant(const lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& cc, ConstantSource source,
-                              const ObjectTowers& towers);
+/// reads no tower of keeps its number but is not recorded. A constant never
+/// gives the record primes: its towers take the indices of those its inputs,
+/// keys and outputs give it. A constant that cannot be recorded drops them all
+/// (capture_constant_step, with_captured_constants).
+void capture_binding_constant(ConstantSource source, const ObjectTowers& towers);
 
 /// A key of the client's tag under `label` (relin_key_label, galois_key_label).
 void capture_binding_key(const lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& cc, const std::string& label,

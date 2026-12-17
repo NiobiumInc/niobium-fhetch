@@ -338,11 +338,6 @@ BindingCapture with_captured_constants(BindingCapture capture) {
     }
     auto merged = capture;
     try {
-        for (const auto* constants : {&boot, &op}) {
-            const auto& primes = constants->primes;
-            if (merged.record.ring_dim == 0 && primes.ring_dim != 0)
-                add_moduli(merged, primes.ring_dim, primes.moduli, primes.roots);
-        }
         for (const auto* constants : {&boot, &op})
             for (const auto& constant : constants->objects) add_constant(merged, constant);
         merged.record.validate();

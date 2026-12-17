@@ -33,8 +33,9 @@
  *    stop_epoch() numbers from 0 again and leaves the earlier ones out, while
  *    bootstrapping's stay for every cycle, and are captured once for each
  *    capture_crypto_context();
- *  - a constant gives the record primes only when it has no others: one
- *    captured before any input, under another context, leaves the input's;
+ *  - a constant never gives the record primes: bootstrapping's alone are left
+ *    out, with a warning, and one captured before any input, under another
+ *    context, leaves the input's;
  *  - a polynomial OpenFHE captures while it has recording paused is recorded,
  *    and the trace reads it; one saved before start() is not.
  */
@@ -397,20 +398,38 @@ int main() {
     }
     check(count_kind(rec, binding::Kind::Constant) == 0, "the toy program records no constant");
 
-    // Bootstrapping's precomputation: one const:boot:<n> per plaintext. Nothing
-    // else is tagged, so the constants alone give the record its primes.
+    // Bootstrapping's precomputation: one const:boot:<n> per plaintext. A
+    // constant never gives the record its primes, so alone the constants are
+    // left out, with a warning; beside an input under the same context, each
+    // is recorded.
+    compiler.reset();
+    init();
+    compiler.set_program_info("binding_capture_boot_alone", "1.0", "bootstrapping set up, nothing tagged");
+    compiler.set_program_directory(dir / "boot_alone");
+    const auto boot_cc = make_bootstrap_context();
+    const auto boot_kp = boot_cc->KeyGen();
+    const auto boot_x = boot_cc->Encrypt(boot_kp.publicKey, boot_cc->MakeCKKSPackedPlaintext(xs));
+    said.str("");
+    std::cout.rdbuf(said.rdbuf());
+    compiler.capture_crypto_context(boot_cc);
+    compiler.start();
+    compiler.stop();
+    std::cout.rdbuf(out);
+    check(record_written().objects.empty() &&
+              said.str().find("leaves out the recording's constants") != std::string::npos,
+          "bootstrapping's constants alone give the record no primes: none is recorded, with a warning");
     compiler.reset();
     init();
     compiler.set_program_info("binding_capture_boot", "1.0", "bootstrapping set up");
     compiler.set_program_directory(dir / "boot");
-    const auto boot_cc = make_bootstrap_context();
     compiler.capture_crypto_context(boot_cc);
+    compiler.tag_input("x", boot_x);
     compiler.start();
     compiler.stop();
     {
         const auto boot_rec = record_written();
         const auto plaintexts = boot_plaintexts(boot_cc);
-        check(!plaintexts.empty() && boot_rec.objects.size() == plaintexts.size() &&
+        check(!plaintexts.empty() && count_kind(boot_rec, binding::Kind::Constant) == plaintexts.size() &&
                   holds_constants(boot_rec, plaintexts, binding::boot_constant_label),
               "each of the " + std::to_string(plaintexts.size()) +
                   " precomputed plaintexts is const:boot:<n>, in .bp.bin's order");
@@ -493,18 +512,19 @@ int main() {
     compiler.set_program_info("binding_capture_boot_cycles", "1.0", "bootstrapping, two cycles");
     compiler.set_program_directory(dir / "boot_cycles");
     compiler.capture_crypto_context(boot_cc);
+    compiler.tag_input("x", boot_x);
     for (int cycle = 0; cycle < 2; ++cycle) {
         compiler.start();
         compiler.stop();
     }
     const auto boot_cycles = record_written();
-    check(boot_cycles.objects.size() == boot_count &&
+    check(count_kind(boot_cycles, binding::Kind::Constant) == boot_count &&
               holds_constants(boot_cycles, boot_plaintexts(boot_cc), binding::boot_constant_label),
           "a second cycle keeps bootstrapping's constants");
     compiler.capture_crypto_context(boot_cc);
     compiler.start();
     compiler.stop();
-    check(record_written().objects.size() == boot_count,
+    check(count_kind(record_written(), binding::Kind::Constant) == boot_count,
           "capturing the context again records its precomputation once");
 
     compiler.tag_bootstrap_precompute(boot_cc);
