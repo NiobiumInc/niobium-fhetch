@@ -63,12 +63,6 @@ void test_labels() {
               galois_element_of(galois_key_label(UINT64_MAX)) == UINT64_MAX &&
               is_valid_label(galois_key_label(0), Kind::Key),
           "galois_key_label and galois_element_of round-trip");
-    check(boot_constant_label(0) == "const:boot:0" && boot_constant_label(17) == "const:boot:17" &&
-              is_valid_label(boot_constant_label(UINT64_MAX), Kind::Constant),
-          "boot_constant_label: const:boot:<n>");
-    check(op_constant_label(0) == "const:op:0" && op_constant_label(17) == "const:op:17" &&
-              is_valid_label(op_constant_label(UINT64_MAX), Kind::Constant),
-          "op_constant_label: const:op:<n>");
     for (const auto* other : {"key:galois:", "key:galois:05", "key:galois:-1", "key:galois:5x", "key:relin",
                               "input:galois:5", "key:galois:18446744073709551616"})
         check(!galois_element_of(other).has_value(), std::string("galois_element_of: none in ") + other);

@@ -176,11 +176,11 @@ std::vector<const DCRTPoly*> boot_plaintexts(const lbcrypto::CryptoContext<DCRTP
     return out;
 }
 
-// Each constant `label(n)` holds exactly the limbs the recorder addressed for polys[n].
-template <typename Label>
-bool holds_constants(const binding::BindingRecord& rec, const std::vector<const DCRTPoly*>& polys, Label label) {
+// Each constant `<prefix><n>` holds exactly the limbs the recorder addressed for polys[n].
+bool holds_constants(const binding::BindingRecord& rec, const std::vector<const DCRTPoly*>& polys,
+                     const std::string& prefix) {
     for (std::size_t n = 0; n < polys.size(); ++n) {
-        const auto* obj = rec.find(label(n));
+        const auto* obj = rec.find(prefix + std::to_string(n));
         if (obj == nullptr || obj->kind != binding::Kind::Constant || obj->poly_count != 1 ||
             obj->runs != expected_runs(rec, {polys[n]}))
             return false;
@@ -430,7 +430,7 @@ int main() {
         const auto boot_rec = record_written();
         const auto plaintexts = boot_plaintexts(boot_cc);
         check(!plaintexts.empty() && count_kind(boot_rec, binding::Kind::Constant) == plaintexts.size() &&
-                  holds_constants(boot_rec, plaintexts, binding::boot_constant_label),
+                  holds_constants(boot_rec, plaintexts, "const:boot:"),
               "each of the " + std::to_string(plaintexts.size()) +
                   " precomputed plaintexts is const:boot:<n>, in .bp.bin's order");
         const auto rns = std::dynamic_pointer_cast<lbcrypto::CryptoParametersRNS>(boot_cc->GetCryptoParameters());
@@ -457,7 +457,7 @@ int main() {
     const auto p1 = cc->MakeCKKSPackedPlaintext(std::vector<double>{1.0, 2.0});
     const std::vector<const DCRTPoly*> ops{&p0->GetElement<DCRTPoly>(), &p1->GetElement<DCRTPoly>()};
     const auto op_rec = op_recording("binding_capture_op", ops);
-    check(count_kind(op_rec, binding::Kind::Constant) == 2 && holds_constants(op_rec, ops, binding::op_constant_label),
+    check(count_kind(op_rec, binding::Kind::Constant) == 2 && holds_constants(op_rec, ops, "const:op:"),
           "two polynomials captured inside an operation are const:op:0 and const:op:1");
     const auto again = op_recording("binding_capture_op_again", {ops[1]});
     check(count_kind(again, binding::Kind::Constant) == 1 && again.find("const:op:0") != nullptr,
@@ -487,7 +487,7 @@ int main() {
         compiler.stop();
     }
     const auto cycles = record_written();
-    check(count_kind(cycles, binding::Kind::Constant) == 1 && holds_constants(cycles, {ops[1]}, binding::op_constant_label),
+    check(count_kind(cycles, binding::Kind::Constant) == 1 && holds_constants(cycles, {ops[1]}, "const:op:"),
           "a second cycle without reset() records only its own constant, as const:op:0");
     compiler.reset();
     compiler.set_program_info("binding_capture_epochs", "1.0", "stop_epoch() then stop()");
@@ -500,7 +500,7 @@ int main() {
     compiler.probe("y", y);
     compiler.stop();
     const auto epochs = record_written();
-    check(count_kind(epochs, binding::Kind::Constant) == 1 && holds_constants(epochs, {ops[1]}, binding::op_constant_label),
+    check(count_kind(epochs, binding::Kind::Constant) == 1 && holds_constants(epochs, {ops[1]}, "const:op:"),
           "the epoch after stop_epoch() records only its own constant, as const:op:0");
 
     // Bootstrapping's constants stay with the crypto context: a second cycle
@@ -519,7 +519,7 @@ int main() {
     }
     const auto boot_cycles = record_written();
     check(count_kind(boot_cycles, binding::Kind::Constant) == boot_count &&
-              holds_constants(boot_cycles, boot_plaintexts(boot_cc), binding::boot_constant_label),
+              holds_constants(boot_cycles, boot_plaintexts(boot_cc), "const:boot:"),
           "a second cycle keeps bootstrapping's constants");
     compiler.capture_crypto_context(boot_cc);
     compiler.start();
@@ -547,7 +547,7 @@ int main() {
     compiler.stop();
     const auto stale = record_written();
     check(stale.find("input:x") != nullptr && stale.find("output:y") != nullptr && stale.moduli == rec.moduli &&
-              holds_constants(stale, {ops[0]}, binding::op_constant_label),
+              holds_constants(stale, {ops[0]}, "const:op:"),
           "a constant captured before any input, under an earlier recording's context, leaves the record its "
           "input, output and primes, and is recorded");
 
