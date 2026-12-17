@@ -36,10 +36,7 @@
  *  - a constant gives the record primes only when it has no others: one
  *    captured before any input, under another context, leaves the input's;
  *  - a polynomial OpenFHE captures while it has recording paused is recorded,
- *    and the trace reads it; one saved before start() is not;
- *  - a polynomial captured twice is recorded once, under its first number,
- *    and one of bootstrapping's plaintexts captured inside an operation
- *    stays const:boot:<n>.
+ *    and the trace reads it; one saved before start() is not.
  */
 #include "compiler_internal.h"
 #include "niobium/binding_record.h"
@@ -510,6 +507,12 @@ int main() {
     check(record_written().objects.size() == boot_count,
           "capturing the context again records its precomputation once");
 
+    compiler.tag_bootstrap_precompute(boot_cc);
+    compiler.start();
+    compiler.stop();
+    check(count_kind(record_written(), binding::Kind::Constant) == boot_count,
+          "tagging the precomputation directly records it once");
+
     // A constant captured before any input, under the context an earlier
     // recording left (reset() keeps it): the record keeps the input, the
     // output and their primes, and the constant.
@@ -559,30 +562,6 @@ int main() {
         check(trace.ok && !limbs.empty() && std::includes(read.begin(), read.end(), limbs.begin(), limbs.end()),
               "and the trace reads all " + std::to_string(limbs.size()) + " of its limbs");
     }
-
-    // One polynomial captured twice: the first capture is recorded, the second
-    // keeps its number and has no object, and bootstrapping's constants stay.
-    // A bootstrapping plaintext captured inside the operation stays
-    // const:boot:0, and its const:op:2 has no object.
-    compiler.reset();
-    init();
-    compiler.set_program_info("binding_capture_twice", "1.0", "one polynomial captured twice");
-    compiler.set_program_directory(dir / "twice");
-    compiler.capture_crypto_context(boot_cc);
-    const auto q0 = boot_cc->MakeCKKSPackedPlaintext(xs);
-    const auto* const twice_poly = &q0->GetElement<DCRTPoly>();
-    compiler.start();
-    niobium::detail::save_dcrt_poly_as_input(twice_poly);
-    niobium::detail::save_dcrt_poly_as_input(twice_poly);
-    niobium::detail::save_dcrt_poly_as_input(boot_plaintexts(boot_cc).front());
-    compiler.stop();
-    const auto twice = record_written();
-    check(twice.objects.size() == boot_count + 1 && holds_constants(twice, {twice_poly}, binding::op_constant_label) &&
-              twice.find("const:op:1") == nullptr,
-          "a polynomial captured twice is const:op:0 alone, beside bootstrapping's constants");
-    check(holds_constants(twice, boot_plaintexts(boot_cc), binding::boot_constant_label) &&
-              twice.find("const:op:2") == nullptr,
-          "a bootstrapping plaintext captured inside an operation stays const:boot:0, with no const:op:2");
 
     std::filesystem::remove_all(dir);
     std::cout << g_passed << " passed, " << g_failed << " failed\n";

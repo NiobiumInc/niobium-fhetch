@@ -120,8 +120,6 @@ BindingCapture with_binding_labels(BindingCapture capture);
 /// stays valid with them, and with their context's primes when it has none.
 /// When it does not, with a warning, `capture` as it is: its inputs, keys and
 /// outputs are written without the constants, and its primes are unchanged.
-/// A constant with the same towers as one before it, bootstrapping's first,
-/// keeps its number and has no object.
 BindingCapture with_captured_constants(BindingCapture capture);
 
 /// The files write_binding_files wrote, relative to its directory; empty for

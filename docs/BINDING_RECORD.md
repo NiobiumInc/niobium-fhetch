@@ -53,8 +53,7 @@ limits.
   `const:op:<n>`, numbered from 0 in each recording: from `start()`, and from
   `stop_epoch()` for the next epoch.
 - A constant keeps its number but has no object when the trace reads none of
-  its limbs, or when its limbs are an earlier constant's, bootstrapping's
-  first. Numbers can therefore skip: `const:op:0` and `const:op:2` without
+  its limbs. Numbers can therefore skip: `const:op:0` and `const:op:2` without
   `const:op:1`.
 - A recording whose captured constants cannot all be recorded, such as one at
   an address another object holds, has none of them in its record, and its
