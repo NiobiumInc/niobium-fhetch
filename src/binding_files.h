@@ -28,6 +28,7 @@
 #include "niobium/binding_record.h"
 #include "niobium/output_metadata.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -37,30 +38,22 @@
 
 namespace niobium::detail {
 
-/// One residue of a captured constant: the prime it is under, and where it is.
-struct ConstantTower {
-    std::uint64_t modulus;
-    std::uint64_t address;
-};
+/// The towers of one object, at the addresses the trace gave them, by big
+/// polynomial in the object layout of docs/BINDING_RECORD.md: a ciphertext's
+/// element i is big polynomial i; a key-switching key's digit j is b_j at 2j
+/// and a_j at 2j + 1 (key_big_poly). A tower the trace never reads has no
+/// address and is not added.
+struct ObjectTowers {
+    struct Tower {
+        std::size_t big_poly;
+        std::uint64_t modulus;
+        std::uint64_t address;
+    };
+    std::vector<Tower> towers;
 
-/// A constant captured from OpenFHE: one big polynomial, by tower. Its primes
-/// become record indices only in with_captured_constants.
-struct CapturedConstant {
-    std::string label;
-    std::vector<ConstantTower> towers;
-};
-
-/// Where OpenFHE built a constant: bootstrapping's precomputation, or inside
-/// an operation.
-enum class ConstantSource : std::uint8_t { Bootstrap, Operation };
-
-/// The constants captured from one source, numbered from 0 in capture order.
-struct CapturedConstants {
-    std::vector<CapturedConstant> objects;
-    std::uint64_t next = 0;  ///< the number of the next constant
-    /// A capture from this source failed: the record gets none of the
-    /// constants, from either source.
-    bool failed = false;
+    void add(std::size_t big_poly, std::uint64_t modulus, std::uint64_t address) {
+        towers.push_back(Tower{big_poly, modulus, address});
+    }
 };
 
 struct BindingCapture {
@@ -71,11 +64,13 @@ struct BindingCapture {
     /// A capture step failed: what was captured is incomplete, so the
     /// recording gets no binding files at all rather than wrong ones.
     bool failed = false;
-    /// The constants captured from OpenFHE, kept out of `record` until
+    /// The constants captured from OpenFHE, in capture order: element n is
+    /// const:boot:<n> or const:op:<n>, and one with no towers keeps its number
+    /// but has no object. They stay out of `record` until
     /// with_captured_constants: a constant that cannot be recorded costs the
     /// record its constants, never its inputs, keys or outputs.
-    CapturedConstants boot_constants;  ///< const:boot:<n>, until reset()
-    CapturedConstants op_constants;    ///< const:op:<n>, this cycle's
+    std::vector<ObjectTowers> boot_constants;  ///< until reset() or the next tag_bootstrap_precompute()
+    std::vector<ObjectTowers> op_constants;    ///< this cycle's
 };
 
 /// The Compiler's capture (defined in compiler.cpp).
@@ -86,11 +81,10 @@ BindingCapture& binding_capture();
 /// warns, naming `what`, and marks the capture failed.
 void capture_step(const char* what, const std::function<void(BindingCapture&)>& step);
 
-/// Runs `step` on the Compiler's constants from `source` unless the capture,
-/// or those constants, have failed already. An exception from `step` warns
-/// and fails that source's constants, so the record gets none of the
-/// constants; the rest of the capture is unaffected.
-void capture_constant_step(ConstantSource source, const std::function<void(CapturedConstants&)>& step);
+/// The limbs of `label` from `towers`, by the capture's primes. Throws when a
+/// tower's modulus is not among them.
+std::vector<binding::Limb> limbs_from_towers(const BindingCapture& capture, const std::string& label,
+                                             const ObjectTowers& towers);
 
 /// Adds the primes of `moduli` the capture does not hold yet, each with its
 /// root of unity `roots[i]`, after those it holds. Throws when `ring_dim`
@@ -106,8 +100,9 @@ void add_moduli(BindingCapture& capture, std::uint64_t ring_dim, const std::vect
 BindingCapture with_binding_labels(BindingCapture capture);
 
 /// `capture` with its captured constants added to the record when the record
-/// stays valid with them. When it does not, with a warning, `capture` as it
-/// is: its inputs, keys and outputs are written without the constants.
+/// stays valid with them; otherwise, with a warning, `capture` as it is: its
+/// inputs, keys and outputs are written without the constants. A constant's
+/// primes must be among those the inputs, keys and outputs gave the record.
 BindingCapture with_captured_constants(BindingCapture capture);
 
 /// The files write_binding_files wrote, relative to its directory; empty for

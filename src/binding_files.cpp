@@ -246,18 +246,15 @@ void add_labelled_metadata(BindingCapture& capture, const std::map<std::string, 
     }
 }
 
-// Adds `constant` to the record, its primes as the record's indices.
-void add_constant(BindingCapture& capture, const CapturedConstant& constant) {
-    std::vector<binding::Limb> limbs;
-    limbs.reserve(constant.towers.size());
-    for (const auto& tower : constant.towers) {
-        const auto it = capture.modulus_index.find(tower.modulus);
-        if (it == capture.modulus_index.end())
-            throw std::runtime_error(constant.label + " has modulus " + std::to_string(tower.modulus) +
-                                     ", which is not among the program's moduli");
-        limbs.push_back(binding::Limb{0, it->second, tower.address});
+// Adds `constants` to `record` as const:<source>:<n>, n being each one's place
+// in capture order.
+void add_constants(binding::BindingRecord& record, const BindingCapture& capture, const std::string& source,
+                   const std::vector<ObjectTowers>& constants) {
+    for (std::size_t n = 0; n < constants.size(); ++n) {
+        if (constants[n].towers.empty()) continue;  // the trace reads none of it
+        const auto label = binding::make_label(Kind::Constant, source + ":" + std::to_string(n));
+        record.add_object(label, Kind::Constant, 1, limbs_from_towers(capture, label, constants[n]));
     }
-    capture.record.add_object(constant.label, Kind::Constant, 1, limbs);
 }
 
 }  // namespace
@@ -273,17 +270,18 @@ void capture_step(const char* what, const std::function<void(BindingCapture&)>& 
     }
 }
 
-void capture_constant_step(ConstantSource source, const std::function<void(CapturedConstants&)>& step) {
-    auto& capture = binding_capture();
-    auto& constants = source == ConstantSource::Bootstrap ? capture.boot_constants : capture.op_constants;
-    if (capture.failed || constants.failed) return;
-    try {
-        step(constants);
-    } catch (const std::exception& e) {
-        warn(std::string("constants: ") + e.what() + kNoConstants);
-        constants.objects.clear();
-        constants.failed = true;
+std::vector<binding::Limb> limbs_from_towers(const BindingCapture& capture, const std::string& label,
+                                             const ObjectTowers& towers) {
+    std::vector<binding::Limb> limbs;
+    limbs.reserve(towers.towers.size());
+    for (const auto& tower : towers.towers) {
+        const auto it = capture.modulus_index.find(tower.modulus);
+        if (it == capture.modulus_index.end())
+            throw std::runtime_error(label + " has modulus " + std::to_string(tower.modulus) +
+                                     ", which is not among the program's moduli");
+        limbs.push_back(binding::Limb{static_cast<std::uint16_t>(tower.big_poly), it->second, tower.address});
     }
+    return limbs;
 }
 
 void add_moduli(BindingCapture& capture, std::uint64_t ring_dim, const std::vector<std::uint64_t>& moduli,
@@ -328,24 +326,23 @@ BindingCapture with_binding_labels(BindingCapture capture) {
 }
 
 BindingCapture with_captured_constants(BindingCapture capture) {
-    const auto& boot = capture.boot_constants;
-    const auto& op = capture.op_constants;
-    if (capture.failed || boot.failed || op.failed || (boot.objects.empty() && op.objects.empty())) return capture;
+    if (capture.failed || (capture.boot_constants.empty() && capture.op_constants.empty())) return capture;
     try {
         capture.record.validate();
     } catch (const std::exception&) {
         return capture;  // invalid without the constants: write_binding_files says why
     }
-    auto merged = capture;
+    auto record = capture.record;
     try {
-        for (const auto* constants : {&boot, &op})
-            for (const auto& constant : constants->objects) add_constant(merged, constant);
-        merged.record.validate();
+        add_constants(record, capture, "boot", capture.boot_constants);
+        add_constants(record, capture, "op", capture.op_constants);
+        record.validate();
     } catch (const std::exception& e) {
         warn(std::string("constants: ") + e.what() + kNoConstants);
         return capture;
     }
-    return merged;
+    capture.record = std::move(record);
+    return capture;
 }
 
 BindingFiles write_binding_files(const BindingCapture& capture, const std::filesystem::path& dir,

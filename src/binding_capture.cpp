@@ -26,7 +26,6 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace niobium::detail {
@@ -55,21 +54,6 @@ void set_params(BindingCapture& capture, const lbcrypto::CryptoContext<DCRTPoly>
     add_towers(cc->GetElementParams());
     add_towers(rns->GetParamsP());
     add_moduli(capture, cc->GetRingDimension(), moduli, roots);
-}
-
-// The limbs of `label` from the towers the walk gave addresses.
-std::vector<binding::Limb> limbs_from_towers(const BindingCapture& capture, const std::string& label,
-                                             const ObjectTowers& towers) {
-    std::vector<binding::Limb> limbs;
-    limbs.reserve(towers.towers.size());
-    for (const auto& tower : towers.towers) {
-        const auto it = capture.modulus_index.find(tower.modulus);
-        if (it == capture.modulus_index.end())
-            throw std::runtime_error(label + " has modulus " + std::to_string(tower.modulus) +
-                                     ", which is not among the program's moduli");
-        limbs.push_back(binding::Limb{static_cast<std::uint16_t>(tower.big_poly), it->second, tower.address});
-    }
-    return limbs;
 }
 
 // Records `label`, of `big_polys` big polynomials, from the towers the walk
@@ -122,19 +106,6 @@ std::optional<std::string> binding_key_tag() {
         if (!tags.empty()) tag = *tags.begin();
     });
     return tag;
-}
-
-void capture_binding_constant(ConstantSource source, const ObjectTowers& towers) {
-    capture_constant_step(source, [&](CapturedConstants& constants) {
-        const auto n = constants.next++;
-        auto label = source == ConstantSource::Bootstrap ? binding::boot_constant_label(n)
-                                                         : binding::op_constant_label(n);
-        if (towers.towers.empty()) return;  // the trace reads none of it
-        CapturedConstant constant{std::move(label), {}};
-        constant.towers.reserve(towers.towers.size());
-        for (const auto& tower : towers.towers) constant.towers.push_back(ConstantTower{tower.modulus, tower.address});
-        constants.objects.push_back(std::move(constant));
-    });
 }
 
 void capture_binding_key(const lbcrypto::CryptoContext<DCRTPoly>& cc, const std::string& label,

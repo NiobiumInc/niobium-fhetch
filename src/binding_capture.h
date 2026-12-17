@@ -32,27 +32,8 @@
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace niobium::detail {
-
-/// The towers of one object, at the addresses the trace gave them, by big
-/// polynomial in the object layout of docs/BINDING_RECORD.md: a ciphertext's
-/// element i is big polynomial i; a key-switching key's digit j is b_j at 2j
-/// and a_j at 2j + 1 (key_big_poly). A tower the trace never reads has no
-/// address and is not added.
-struct ObjectTowers {
-    struct Tower {
-        std::size_t big_poly;
-        std::uint64_t modulus;
-        std::uint64_t address;
-    };
-    std::vector<Tower> towers;
-
-    void add(std::size_t big_poly, std::uint64_t modulus, std::uint64_t address) {
-        towers.push_back(Tower{big_poly, modulus, address});
-    }
-};
 
 /// Which vector of a key-switching key a digit belongs to.
 enum class KeyVector : std::uint8_t { B, A };
@@ -76,16 +57,6 @@ void capture_binding_output(const std::string& name, const lbcrypto::Ciphertext<
 /// only one registered. nullopt when there is none, or when the capture failed
 /// (several tags and no input to choose between them fails it).
 std::optional<std::string> binding_key_tag();
-
-/// A constant of one big polynomial, as `const:boot:<n>` or `const:op:<n>`
-/// (boot_constant_label, op_constant_label), numbered from 0 in capture order
-/// within its source: bootstrapping's for each crypto context captured, an
-/// operation's in each recording cycle (BindingCapture). A constant the trace
-/// reads no tower of keeps its number but is not recorded. A constant never
-/// gives the record primes: its towers take the indices of those its inputs,
-/// keys and outputs give it. A constant that cannot be recorded drops them all
-/// (capture_constant_step, with_captured_constants).
-void capture_binding_constant(ConstantSource source, const ObjectTowers& towers);
 
 /// A key of the client's tag under `label` (relin_key_label, galois_key_label).
 void capture_binding_key(const lbcrypto::CryptoContext<lbcrypto::DCRTPoly>& cc, const std::string& label,
