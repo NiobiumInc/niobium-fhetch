@@ -23,6 +23,10 @@
  *  - the output metadata carries y's scaling factor, scale degree and slots;
  *  - a name tagged twice gives two objects, input:x for the first tag and
  *    input:x_1 for the second, each with its own ciphertext's limbs;
+ *  - a name with ':' in it is an input's or an output's like any other
+ *    (input:x:y, input:x:y_1, output:r:0);
+ *  - a constant named with tag_label under a label the recorder also gives
+ *    (const:op:0) stays, and the recorder's constants are left out;
  *  - the toy program has no constants; with bootstrapping set up, each
  *    plaintext of the precomputation is const:boot:<n>, in .bp.bin's order;
  *    each polynomial captured inside an operation is const:op:<n>, numbered
@@ -44,6 +48,7 @@
 #include "compiler_internal.h"
 #include "niobium/binding_record.h"
 #include "niobium/compiler.h"
+#include "niobium/fhetch_api.h"
 #include "niobium/fhetch_ir.h"
 #include "niobium/fhetch_reader.h"
 #include "niobium/output_metadata.h"
@@ -398,6 +403,31 @@ int main() {
         }
         check(disjoint, "input:x and input:x_1 share no limb");
     }
+
+    // A name with ':' in it is a name like any other, tagged once or twice.
+    compiler.reset();
+    compiler.set_program_info("binding_capture_colon", "1.0", "names with ':'");
+    compiler.set_program_directory(dir / "colon");
+    said.str("");
+    std::cout.rdbuf(said.rdbuf());
+    compiler.tag_input("x:y", x);
+    compiler.tag_input("x:y", x2);
+    compiler.start();
+    auto colon_sum = cc->EvalAdd(x, x2);
+    compiler.probe("r:0", colon_sum);
+    compiler.stop();
+    std::cout.rdbuf(out);
+    {
+        const auto colon_rec = record_written();
+        check(colon_rec.objects.size() == 3 && said.str().find("will not accept uploads") == std::string::npos,
+              "names with ':': 3 objects and no warning");
+        check_object(colon_rec, "input:x:y", binding::Kind::Input, elements(x));
+        check_object(colon_rec, "input:x:y_1", binding::Kind::Input, elements(x2));
+        check_object(colon_rec, "output:r:0", binding::Kind::Output, elements(colon_sum));
+        const auto meta_path = compiler.get_program_directory() / (compiler.program_name() + ".nbom");
+        check(std::filesystem::exists(meta_path) && binding::OutputMetadata::read(meta_path).find("output:r:0") != nullptr,
+              "and the output metadata has output:r:0");
+    }
     check(count_kind(rec, binding::Kind::Constant) == 0, "the toy program records no constant");
 
     // Bootstrapping's precomputation: one const:boot:<n> per plaintext. Nothing
@@ -457,6 +487,42 @@ int main() {
           "a constant at an input's addresses leaves the record its input and output, without constants");
     check(said.str().find("leaves out the recording's constants") != std::string::npos,
           "and the warning says the constants are left out");
+
+    // A constant named with tag_label under the label the recorder gives its
+    // own capture: the record keeps the named one, leaves the recorder's
+    // constants out, and says so. (An input, key or output named both ways
+    // has no record at all.)
+    compiler.reset();
+    compiler.set_program_info("binding_capture_named_clash", "1.0", "tag_label under a captured constant's label");
+    compiler.set_program_directory(dir / "named_clash");
+    compiler.tag_input("x", x);
+    said.str("");
+    std::cout.rdbuf(said.rdbuf());
+    compiler.start();
+    niobium::detail::save_dcrt_poly_as_input(ops[0]);
+    {
+        const auto& q0 = cc->GetElementParams()->GetParams().front();
+        const niobium::fhetch::MRP named(niobium::fhetch::ModuliBase{q0->GetModulus().ConvertToInt()},
+                                         cc->GetRingDimension());
+        niobium::fhetch::tag_input("named", named);
+        niobium::fhetch::tag_label(binding::op_constant_label(0), 0, named, {q0->GetRootOfUnity().ConvertToInt()});
+    }
+    compiler.probe("y", y);
+    compiler.stop();
+    std::cout.rdbuf(out);
+    {
+        const auto named_clash = record_written();
+        const auto* constant = named_clash.find("const:op:0");
+        check(named_clash.objects.size() == 3 && named_clash.find("input:x") != nullptr &&
+                  named_clash.find("output:y") != nullptr && constant != nullptr &&
+                  constant->kind == binding::Kind::Constant && !constant->runs.empty() &&
+                  constant->runs != expected_runs(named_clash, {ops[0]}),
+              "a constant tag_label names const:op:0 stays, with the input and output, and the captured one is "
+              "left out");
+        check(said.str().find("leaves out the recording's constants") != std::string::npos &&
+                  said.str().find("will not accept uploads") == std::string::npos,
+              "and the warning says the constants are left out, not that the record is refused");
+    }
 
     // An operation's constants are their cycle's: a second cycle without
     // reset(), or the epoch after stop_epoch(), records only its own.

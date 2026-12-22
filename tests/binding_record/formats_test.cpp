@@ -14,7 +14,8 @@
  *        test build.
  *
  * Covers:
- *  - labels: prefixes, author and system names, make_label;
+ *  - labels: prefixes, names of the namer's choice, the recorder's naming
+ *    helpers, make_label;
  *  - run splitting: contiguous, address gaps, modulus skips, big-polynomial
  *    changes, one limb per run, and limbs given out of order;
  *  - write -> read and serialize -> parse round trips, atomic write;
@@ -72,20 +73,38 @@ void test_labels() {
     for (const auto* other : {"key:galois:", "key:galois:05", "key:galois:-1", "key:galois:5x", "key:relin",
                               "input:galois:5", "key:galois:18446744073709551616"})
         check(!galois_element_of(other).has_value(), std::string("galois_element_of: none in ") + other);
-    for (const auto* good : {"const:w", "const:boot:0", "const:op:17", "const:a.b-c_d"})
-        check(is_valid_label(good, Kind::Constant), std::string("valid constant label ") + good);
+    // A name is the namer's choice: only the prefix, the characters and the length are checked.
+    const std::string longest = "input:" + std::string(kMaxLabelLen - 6, 'a');
+    const std::vector<std::pair<std::string, Kind>> good{
+        {"const:w", Kind::Constant},      {"const:boot:0", Kind::Constant}, {"const:op:17", Kind::Constant},
+        {"const:a.b-c_d", Kind::Constant}, {"const:boot:x", Kind::Constant}, {"const:foo:1", Kind::Constant},
+        {"key:anything", Kind::Key},      {"key:a:b:c", Kind::Key},         {"key:galois:05", Kind::Key},
+        {"key:relin:2", Kind::Key},       {"key:relin:", Kind::Key},        {"key::", Kind::Key},
+        {"key:relin:1", Kind::Key},       {"key:relin:03", Kind::Key},      {"key:galois:-1", Kind::Key},
+        {"input:x:y", Kind::Input},       {"input:x_1", Kind::Input},       {"output:r:0", Kind::Output},
+        {"output:key:relin", Kind::Output}, {longest, Kind::Input},
+    };
+    for (const auto& [label, kind] : good)
+        check(is_valid_label(label, kind), "accepts '" + label.substr(0, 20) + "' as " + std::string(kind_name(kind)));
     const std::vector<std::pair<std::string, Kind>> bad{
-        {"input:", Kind::Input},          {"input:a:b", Kind::Input},       {"output:x", Kind::Input},
-        {"key:x", Kind::Key},             {"key:galois:", Kind::Key},       {"key:galois:05", Kind::Key},
-        {"key:galois:-1", Kind::Key},     {"key:relin:2", Kind::Key},       {"key:relin:1", Kind::Key},
-        {"key:relin:03", Kind::Key},      {"key:relin:", Kind::Key},
-        {"const:boot:x", Kind::Constant}, {"const:foo:1", Kind::Constant},
-        {"input:a b", Kind::Input},       {"input:" + std::string(250, 'a'), Kind::Input},
+        {"input:", Kind::Input},   {"output:", Kind::Output},     {"key:", Kind::Key},
+        {"const:", Kind::Constant}, {"", Kind::Input},            {"output:x", Kind::Input},
+        {"key:relin", Kind::Constant}, {"constant:w", Kind::Constant}, {"secret:x", Kind::Key},
+        {"Key:relin", Kind::Key},  {"x", Kind::Input},            {"input:a b", Kind::Input},
+        {"key:a/b", Kind::Key},    {"output:r\n", Kind::Output},  {"const:\xC3\xA9", Kind::Constant},
+        {longest + "a", Kind::Input},
     };
     for (const auto& [label, kind] : bad)
         check(!is_valid_label(label, kind), "rejects '" + label.substr(0, 20) + "' as " + std::string(kind_name(kind)));
-    check_record_error([] { (void)make_label(Kind::Output, "a:b"); }, RecordErrc::InvalidArgument, "output:a:b",
-                       "make_label rejects an author name with ':'");
+    check(!kind_of_label("secret:x").has_value() && !kind_of_label("constant:w").has_value() &&
+              kind_of_label("output:key:relin") == Kind::Output,
+          "kind_of_label: the leading prefix alone, none for an unknown one");
+    check(make_label(Kind::Output, "a:b") == "output:a:b" && make_label(Kind::Key, "anything") == "key:anything",
+          "make_label takes a name of the namer's choice");
+    check_record_error([] { (void)make_label(Kind::Key, ""); }, RecordErrc::InvalidArgument, "no name",
+                       "make_label rejects an empty name");
+    check_record_error([] { (void)make_label(Kind::Input, "a b"); }, RecordErrc::InvalidArgument, "input:a b",
+                       "make_label rejects a disallowed character");
 }
 
 // --- Runs -------------------------------------------------------------------------
@@ -122,8 +141,10 @@ void test_runs() {
                        RecordErrc::InvalidArgument, "input:x", "add_object rejects a big_poly past poly_count");
     check_record_error([&] { rec.add_object("input:x", Kind::Input, 1, limbs(0, {4}, {1})); },
                        RecordErrc::InvalidArgument, "input:x", "add_object rejects a modulus index past the moduli");
-    check_record_error([&] { rec.add_object("key:x", Kind::Key, 1, {}); }, RecordErrc::InvalidArgument, "key:x",
-                       "add_object rejects a malformed label");
+    check_record_error([&] { rec.add_object("key:", Kind::Key, 1, {}); }, RecordErrc::InvalidArgument, "key:",
+                       "add_object rejects a label with no name");
+    check_record_error([&] { rec.add_object("key:x", Kind::Input, 1, {}); }, RecordErrc::InvalidArgument, "key:x",
+                       "add_object rejects a prefix that is not its kind's");
     rec.add_object("input:x", Kind::Input, 1, {});
     check_record_error([&] { rec.add_object("input:x", Kind::Input, 1, {}); }, RecordErrc::InvalidArgument,
                        "added twice", "add_object rejects a label added twice");
@@ -147,6 +168,19 @@ void test_round_trip(const std::filesystem::path& dir) {
     check(record_path("dir/prog.fhex") == "dir/prog.nbbr", "record_path sits next to the trace");
     check_record_error([&] { (void)BindingRecord::read(dir / "missing.nbbr"); }, RecordErrc::Io, "missing.nbbr",
                        "reading a missing file");
+
+    // Names of the namer's choice round-trip like the recorder's, and stay unique.
+    BindingRecord opaque = empty_record();
+    opaque.add_object("input:x:y", Kind::Input, 1, limbs(0, {0, 1}, {100, 101}));
+    opaque.add_object("key:anything", Kind::Key, 2, concat(limbs(0, {0}, {200}), limbs(1, {0}, {210})));
+    opaque.add_object("key:a:b:c", Kind::Key, 2, concat(limbs(0, {0}, {300}), limbs(1, {0}, {310})));
+    opaque.add_object("output:r:0", Kind::Output, 1, limbs(0, {0}, {400}));
+    check(BindingRecord::parse(opaque.serialize()) == opaque, "names of the namer's choice round-trip");
+    check_record_error([&] { opaque.add_object("key:a:b:c", Kind::Key, 2, {}); }, RecordErrc::InvalidArgument,
+                       "added twice", "a name of the namer's choice is still unique");
+    opaque.objects.push_back(opaque.objects[1]);
+    check_record_error([&] { (void)opaque.serialize(); }, RecordErrc::DuplicateLabel, "key:anything",
+                       "a record with one label twice is not written");
 
     // A modulus no run uses needs no valid root.
     auto spare = rec;
@@ -234,8 +268,11 @@ void test_validation() {
     fails([&](auto& b) { poke<std::uint8_t>(b, obj(0, 6), 2); }, RecordErrc::BadLabel, "input:x",
           "3: prefix does not match kind");
     fails([&](auto& b) { b[w.pool + 6] = std::byte{'!'}; }, RecordErrc::BadLabel, "input:!", "3: disallowed label byte");
-    fails([&](auto& b) { b[w.pool + 6] = std::byte{':'}; }, RecordErrc::BadLabel, "contains no ':'",
-          "3: author name with ':'");
+    fails([&](auto& b) { poke<std::uint16_t>(b, obj(0, 4), 6); }, RecordErrc::BadLabel, "no name",
+          "3: a prefix with no name");
+    auto colon = good;
+    colon[w.pool + 6] = std::byte{':'};
+    check(BindingRecord::parse(colon).find("input::") != nullptr, "3: a name may contain ':'");
     fails([&](auto& b) { poke<std::uint32_t>(b, obj(6, 16), 100); }, RecordErrc::BadRunRange, "output:y",
           "3: first_run + run_count past the runs");
     fails([&](auto& b) { poke<std::uint16_t>(b, obj(0, 8), 0); }, RecordErrc::BadPolyCount, "poly_count 0",
@@ -332,8 +369,11 @@ void test_output_metadata(const std::filesystem::path& dir) {
     fails([](auto& b) { poke<std::uint16_t>(b, 28, 0); }, RecordErrc::BadLabel, "output metadata", "nbom: an empty label");
     fails([](auto& b) { b[72] = std::byte{'i'}; }, RecordErrc::BadLabel, "does not start with 'output:'",
           "nbom: a label of another kind");
-    fails([](auto& b) { b[79] = std::byte{':'}; }, RecordErrc::BadLabel, "contains no ':'",
-          "nbom: an output name with ':'");
+    fails([](auto& b) { poke<std::uint16_t>(b, 28, 7); }, RecordErrc::BadLabel, "no name",
+          "nbom: a prefix with no name");
+    auto colon = bytes;
+    colon[79] = std::byte{':'};
+    check(OutputMetadata::parse(colon).find("output::") != nullptr, "nbom: an output name may contain ':'");
     fails([](auto& b) { b[79] = std::byte{'!'}; }, RecordErrc::BadLabel, "output:!", "nbom: a disallowed label byte");
     fails([](auto& b) { poke<std::uint32_t>(b, 48, 0); }, RecordErrc::DuplicateLabel, "output:y",
           "nbom: two entries with one label");

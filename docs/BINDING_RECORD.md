@@ -26,19 +26,33 @@ next are constants.
 
 ## Labels
 
-A label is `<kind>:<name>`, using the label index's characters and length
-limits.
+A label is `<prefix><name>`: a kind's prefix and a name of at least one byte,
+at most 255 bytes in all, every byte one of `[A-Za-z0-9_.:-]`. These are the
+label index's characters and length limit, so every label of a record can be
+used there as it is.
 
-| Kind | Code | Prefix | Named by | Examples |
-| :---- | :---- | :---- | :---- | :---- |
-| input | 0 | `input:` | program author | `input:x` |
-| output | 1 | `output:` | program author | `output:result` |
-| key | 2 | `key:` | system | `key:relin`, `key:relin:3`, `key:galois:5` |
-| constant | 3 | `const:` | author or system | `const:weights`, `const:boot:0`, `const:op:17` |
+| Kind | Code | Prefix | Examples |
+| :---- | :---- | :---- | :---- |
+| input | 0 | `input:` | `input:x`, `input:batch:0` |
+| output | 1 | `output:` | `output:result` |
+| key | 2 | `key:` | `key:relin`, `key:galois:5`, `key:k7` |
+| constant | 3 | `const:` | `const:weights`, `const:boot:0` |
 
-- An author-chosen name is non-empty and contains no `:`. Key names are all
-  the system's. A constant's system name always contains one (`boot:0`), so it
-  never collides with an author's.
+- The prefix says what kind of object it is, and matches the object's kind.
+- The name is at least one byte, and otherwise whatever its namer chose. It may
+  contain `:`.
+- **A name carries no meaning.** A label identifies one object of a record and
+  nothing more: no reader may take which key, which Galois element, which
+  degree or which constant an object is from its name. Two parties agree on
+  the labels of a program, not on how to read them.
+- No two objects of a record have the same label.
+
+### The recorder's names
+
+The names this repository's recorder gives are a convention of that recorder.
+Another recorder may name its objects otherwise, and a reader treats these
+names like any other.
+
 - The recorder records each repeated `tag_input` of one name as its own
   input: the first tag of `x` is `input:x`, the next ones `input:x_1`,
   `input:x_2`, and so on. A client uploading by label names each tag that
@@ -47,8 +61,8 @@ limits.
   ciphertext. `key:relin:<degree>`, 3 or more, relinearizes its `s^degree` component: a
   key set made for relinearizing ciphertexts of degree above 2 has one per
   degree, from `key:relin` up. `key:galois:<g>` is the automorphism key for
-  Galois element `g`. No other key name is valid.
-- `const:boot:<n>` and `const:op:<n>` are constants the system captures (from
+  Galois element `g`.
+- `const:boot:<n>` and `const:op:<n>` are constants the recorder captures (from
   bootstrapping, and from inside other operations), numbered from 0 in capture
   order within each prefix. The recorder records each plaintext of a
   bootstrapping precomputation as one `const:boot:<n>`, numbered from 0 each
@@ -64,9 +78,12 @@ limits.
 - A recording whose captured constants cannot all be recorded, such as one at
   an address another object holds, has none of them in its record, and its
   other objects are unchanged.
-- Numbers (`<degree>`, `<g>`, `<n>`) are decimal without leading zeros, so one object has
-  one label.
-- A label's prefix matches its object's kind.
+- A captured constant whose label an object named with `tag_label` already
+  has is such a case: the record keeps the `tag_label` object under that
+  label and has none of the captured constants, and the recorder warns. An
+  input, key or output named both by `tag_label` and by the capture is
+  different: the recorder then writes no record at all.
+- Numbers (`<degree>`, `<g>`, `<n>`) are decimal without leading zeros.
 
 ## Object layout
 
@@ -79,7 +96,7 @@ on them.
 | Object | `poly_count` | Big polynomial `i` |
 | :---- | :---- | :---- |
 | Ciphertext (input, output) with elements `c_0 … c_k`, decrypting as `Σ c_j·s^j` | `k + 1` | `c_i` |
-| Key-switching key (`key:relin`, `key:relin:<degree>`, `key:galois:<g>`) with `d` digits | `2d` | `i = 2j`: `b_j`; `i = 2j + 1`: `a_j` |
+| Key-switching key (kind key) with `d` digits | `2d` | `i = 2j`: `b_j`; `i = 2j + 1`: `a_j` |
 | Constant | 1 | the constant |
 
 - A key-switching key is `d` pairs `(b_j, a_j)`, each shaped like a ciphertext:
@@ -168,8 +185,9 @@ A reader MUST check:
    `version`; the file size matches the layout.
 2. No prime appears twice in `moduli`; `roots[k]` is non-zero and valid for
    `moduli[k]` (as NBBF's check 10) whenever a run uses modulus `k`.
-3. Every object: `kind <= 3`; its label is within the pool, well-formed, and its
-   prefix matches `kind`; `poly_count >= 1`; `first_run + run_count <= R`.
+3. Every object: `kind <= 3`; its label is within the pool and well-formed
+   (Labels): its characters and length, the prefix of `kind`, and a name of at
+   least one byte; `poly_count >= 1`; `first_run + run_count <= R`.
 4. No two objects have the same label; objects' run ranges do not overlap, and
    together they cover every run.
 5. Every run: `big_poly < poly_count` of its object;

@@ -23,6 +23,8 @@
  *  - input:x, key:relin and output:y hold exactly the labelled residues'
  *    addresses, at the big polynomials the labels gave;
  *  - the output metadata is the one tag_output_metadata gave;
+ *  - a label's name is the namer's choice (input:x:y, key:anything,
+ *    key:a:b:c, output:r:0): only its kind prefix says what the object is;
  *  - a prime the trace transforms is labelled at the root its transforms
  *    use: the one they name, or for those that name none the minimal
  *    primitive 2N-th root (OpenFHE's RootOfUnity); a prime it never
@@ -272,6 +274,37 @@ void check_written(const std::filesystem::path& root) {
           "the output metadata is tag_output_metadata's");
 }
 
+// Names that say nothing about their objects record like the recorder's own:
+// the key's limbs are the same under either name.
+void check_opaque_names(const std::filesystem::path& root) {
+    for (const std::string key : {"key:anything", "key:a:b:c"}) {
+        const auto name = "opaque_" + std::to_string(key.size());
+        Program program;
+        const auto r = record(root, name, [&](const Program& p) {
+            program = p;
+            fhetch::tag_label("input:x:y", 0, p.c0, kRootsQ);
+            fhetch::tag_label("input:x:y", 1, p.c1, kRootsQ);
+            fhetch::tag_label(key, 0, p.b0, kRootsQP);
+            fhetch::tag_label(key, 1, p.a0, kRootsQP);
+            fhetch::tag_label("output:r:0", 0, p.y0, kRootsQ);
+            fhetch::tag_label("output:r:0", 1, p.y1, kRootsQ);
+            fhetch::tag_output_metadata("output:r:0", 0x1p40, 1, 512);
+        });
+        if (!r.has_record() || !r.has_metadata()) {
+            check(false, name + ": both files written");
+            std::cout << r.said;
+            continue;
+        }
+        const auto rec = binding::BindingRecord::read(r.dir / (r.prog + ".nbbr"));
+        check(rec.objects.size() == 3, name + ": 3 objects");
+        check_object(rec, "input:x:y", binding::Kind::Input, {program.c0, program.c1});
+        check_object(rec, key, binding::Kind::Key, {program.b0, program.a0});
+        check_object(rec, "output:r:0", binding::Kind::Output, {program.y0, program.y1});
+        check(binding::OutputMetadata::read(r.dir / (r.prog + ".nbom")).find("output:r:0") != nullptr,
+              name + ": the output metadata is under the output's label");
+    }
+}
+
 void check_refusals(const std::filesystem::path& root) {
     check_refused(root, "twice", "input:x's big polynomial 0 is named twice", [](const Program& p) {
         label_all(p);
@@ -304,6 +337,18 @@ void check_refusals(const std::filesystem::path& root) {
     check_refused(root, "bad_label", "input:a b", [](const Program& p) {
         label_all(p);
         fhetch::tag_label("input:a b", 0, p.c0, kRootsQ);
+    });
+    check_refused(root, "no_name", "'key:' has no name after 'key:'", [](const Program& p) {
+        label_all(p);
+        fhetch::tag_label("key:", 0, p.b0, kRootsQP);
+    });
+    check_refused(root, "unknown_kind", "secret:x has no kind prefix", [](const Program& p) {
+        label_all(p);
+        fhetch::tag_label("secret:x", 0, p.c0, kRootsQ);
+    });
+    check_refused(root, "too_long", "is not 1 to 255 bytes", [](const Program& p) {
+        label_all(p);
+        fhetch::tag_label("input:" + std::string(250, 'a'), 0, p.c0, kRootsQ);
     });
     check_refused(root, "no_metadata", "output:w has no output metadata", [](const Program& p) {
         label_all(p);
@@ -476,6 +521,7 @@ int main() {
     niobium::compiler().set_ring_dimension(kRingDim);
 
     check_written(root);
+    check_opaque_names(root);
     check_refusals(root);
     check_trace_roots(root);
     check_arguments();
