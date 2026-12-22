@@ -2,7 +2,7 @@ THIRD-PARTY SOFTWARE NOTICES AND INFORMATION
 ============================================================
 
 Project: niobium-fhetch
-Generated: 2026-12-02
+Generated: 2026-12-22
 Tool: SCANOSS (snippet detection with License dataset)
 Components: 76
 
@@ -951,7 +951,7 @@ COMPONENT ATTRIBUTIONS
   License: MIT
 
   openfhe-development
-  Version: v1.6.0
+  Version: cs-fix
   Source: https://github.com/openfheorg/openfhe-development
   PURL: pkg:github/openfheorg/openfhe-development
   Copyright:
