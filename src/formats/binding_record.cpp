@@ -21,7 +21,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <initializer_list>
 #include <optional>
 #include <set>
 #include <string>
@@ -138,37 +137,6 @@ bool is_label_char(char c) noexcept {
            c == ':' || c == '-';
 }
 
-// A canonical decimal: digits, no leading zero, fits u64.
-bool is_decimal(std::string_view s) {
-    if (s.empty() || (s.size() > 1 && s.front() == '0')) return false;
-    std::uint64_t value = 0;
-    for (const char c : s) {
-        if (c < '0' || c > '9') return false;
-        const auto digit = static_cast<std::uint64_t>(c - '0');
-        if (value > (UINT64_MAX - digit) / 10) return false;
-        value = (value * 10) + digit;
-    }
-    return true;
-}
-
-// `name` is `<system_prefix><decimal>` for one of the prefixes.
-bool is_numbered(std::string_view name, std::initializer_list<std::string_view> prefixes) {
-    return std::any_of(prefixes.begin(), prefixes.end(), [&](std::string_view p) {
-        return starts_with(name, p) && is_decimal(name.substr(p.size()));
-    });
-}
-
-// `relin:<d>`, d >= 3: the key that relinearizes the s^d component. The s^2
-// key is plain `relin`.
-bool is_relin_degree(std::string_view name) {
-    constexpr std::string_view prefix = "relin:";
-    if (!starts_with(name, prefix) || !is_decimal(name.substr(prefix.size()))) return false;
-    const auto digits = name.substr(prefix.size());
-    return digits.size() > 1 || digits.front() >= '3';
-}
-
-bool is_author_name(std::string_view name) { return !name.empty() && name.find(':') == std::string_view::npos; }
-
 auto limb_key(const Limb& l) { return std::make_pair(l.big_poly, l.modulus_index); }
 
 std::uint64_t pow_mod(std::uint64_t base, std::uint64_t exp, std::uint64_t modulus) {
@@ -206,25 +174,9 @@ std::string label_problem(std::string_view label, Kind kind) {
     if (!starts_with(label, prefix))
         return "label " + in_quotes(label) + " of a " + std::string(kind_name(kind)) + " does not start with '" +
                std::string(prefix) + "'";
-    const auto name = label.substr(prefix.size());
-    switch (kind) {
-        case Kind::Input:
-        case Kind::Output:
-            if (!is_author_name(name))
-                return "label " + in_quotes(label) + ": an " + std::string(kind_name(kind)) +
-                       " name is non-empty and contains no ':'";
-            break;
-        case Kind::Key:
-            if (name != "relin" && !is_relin_degree(name) && !is_numbered(name, {"galois:"}))
-                return "label " + in_quotes(label) +
-                       ": a key is named 'relin', 'relin:<degree>' (3 or more) or 'galois:<decimal>'";
-            break;
-        case Kind::Constant:
-            if (!is_author_name(name) && !is_numbered(name, {"boot:", "op:"}))
-                return "label " + in_quotes(label) +
-                       ": a constant name contains no ':', or is 'boot:<decimal>' or 'op:<decimal>'";
-            break;
-    }
+    // The rest is the namer's choice: only the prefix means anything.
+    if (label.size() == prefix.size())
+        return "label " + in_quotes(label) + " has no name after '" + std::string(prefix) + "'";
     return {};
 }
 
@@ -244,7 +196,9 @@ constexpr std::string_view kGaloisPrefix = "key:galois:";
 }  // namespace
 
 std::string galois_key_label(std::uint64_t galois) {
-    return std::string(kGaloisPrefix) + std::to_string(galois);
+    // Always well formed: the prefix, "galois:" and at most 20 digits.
+    const auto name = kGaloisPrefix.substr(kind_prefix(Kind::Key).size());
+    return make_label(Kind::Key, std::string(name) + std::to_string(galois));
 }
 
 std::optional<std::uint64_t> galois_element_of(std::string_view label) noexcept {

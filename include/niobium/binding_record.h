@@ -41,6 +41,11 @@ namespace niobium::binding {
 
 // -----------------------------------------------------------------------------
 // Labels
+//
+// A label is `<prefix><name>`: the prefix says the object's kind, and the name
+// is whatever its namer chose. A name carries no meaning: nothing here reads
+// one, and no reader may. The *_label helpers below are the recorder's naming
+// convention, not grammar.
 // -----------------------------------------------------------------------------
 
 /// An object's kind; the values are the file's `kind` codes.
@@ -48,7 +53,7 @@ enum class Kind : std::uint8_t { Input = 0, Output = 1, Key = 2, Constant = 3 };
 
 inline constexpr std::uint8_t kMaxKindCode = 3;
 
-/// The label index's length limit: a label is 1 to 255 bytes.
+/// A label is at most 255 bytes, prefix included: the label index's limit.
 inline constexpr std::size_t kMaxLabelLen = 255;
 
 /// "input", "output", "key" or "constant".
@@ -60,12 +65,14 @@ std::string_view kind_prefix(Kind kind) noexcept;
 /// The kind whose prefix `label` starts with, if any.
 std::optional<Kind> kind_of_label(std::string_view label) noexcept;
 
-/// True when `label` is 1 to 255 bytes of [A-Za-z0-9_.:-], the label index's
-/// characters and length limits (any kind).
+/// True when `label` is 1 to 255 bytes of [A-Za-z0-9_.:-] (any kind): the
+/// label index's characters and length, so every label of a record can be
+/// used there, a name with ':' in it included.
 bool is_label_text(std::string_view label) noexcept;
 
 /// Why `label` is not a well-formed label of `kind` (docs/BINDING_RECORD.md,
-/// Labels), or an empty string when it is.
+/// Labels), or an empty string when it is: label text that starts with the
+/// kind's prefix and has at least one byte after it.
 std::string label_problem(std::string_view label, Kind kind);
 
 inline bool is_valid_label(std::string_view label, Kind kind) { return label_problem(label, kind).empty(); }
@@ -74,25 +81,27 @@ inline bool is_valid_label(std::string_view label, Kind kind) { return label_pro
 /// not a well-formed label of `kind`.
 std::string make_label(Kind kind, std::string_view name);
 
-/// The label of the relinearization key for the s^degree component:
+/// The recorder's name for the relinearization key of the s^degree component:
 /// `key:relin` for 2, `key:relin:<degree>` above. Throws RecordError
 /// (InvalidArgument) below 2.
 std::string relin_key_label(std::uint32_t degree);
 
-/// The label of the automorphism key for Galois element `galois`:
+/// The recorder's name for the automorphism key of Galois element `galois`:
 /// `key:galois:<galois>`.
 std::string galois_key_label(std::uint64_t galois);
 
-/// The Galois element galois_key_label() put in `label`; nullopt for any other
-/// label.
+/// The inverse of galois_key_label(): the number in a label of exactly that
+/// form, nullopt for any other label. A key label need not have that form, and
+/// one that has it need not be an automorphism key's: do not take a key's
+/// meaning from it.
 std::optional<std::uint64_t> galois_element_of(std::string_view label) noexcept;
 
-/// The label of the constant captured from bootstrapping as number `n`, counted
-/// from 0 in capture order: `const:boot:<n>`.
+/// The recorder's name for the constant captured from bootstrapping as number
+/// `n`, counted from 0 in capture order: `const:boot:<n>`.
 std::string boot_constant_label(std::uint64_t n);
 
-/// The label of the constant captured from inside an operation as number `n`,
-/// counted from 0 in capture order: `const:op:<n>`.
+/// The recorder's name for the constant captured from inside an operation as
+/// number `n`, counted from 0 in capture order: `const:op:<n>`.
 std::string op_constant_label(std::uint64_t n);
 
 // -----------------------------------------------------------------------------
