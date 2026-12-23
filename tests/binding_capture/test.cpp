@@ -702,6 +702,14 @@ int main() {
                said.str().find("leaves out the recording's constants") == std::string::npos;
     };
     const auto no_warning = [&] { return said.str().find("WARNING") == std::string::npos; };
+    // The lines of `said` that warn, for a failed check to show.
+    const auto warnings = [&] {
+        std::istringstream lines(said.str());
+        std::string text;
+        for (std::string line; std::getline(lines, line);)
+            if (line.find("WARNING") != std::string::npos) text += "\n         " + line;
+        return text;
+    };
     const auto w0 = cc->MakeCKKSPackedPlaintext(xs);
     const auto w1 = cc->MakeCKKSPackedPlaintext(std::vector<double>{1.0, 2.0});
     {
@@ -752,8 +760,9 @@ int main() {
               "a name tagged for two plaintexts: const:w and const:w_1");
 
         const auto same = plaintext_recording("binding_capture_plaintext_twice", {{"w", w0}, {"w", w0}}, {w0});
-        check(count_kind(same, binding::Kind::Constant) == 1 && is_constant(same, "const:w", w0) && no_warning(),
-              "one plaintext tagged twice is const:w alone, without a warning");
+        check(count_kind(same, binding::Kind::Constant) == 1 && is_constant(same, "const:w", w0),
+              "one plaintext tagged twice is const:w alone");
+        check(no_warning(), "without a warning" + warnings());
 
         // A name a ciphertext and a plaintext share, in both orders.
         const auto after = plaintext_recording("binding_capture_plaintext_shared", {{"x", w0}}, {w0});
@@ -791,9 +800,11 @@ int main() {
     {
         // The numbered constants come first, and a tagged plaintext never costs one.
         const auto saved = plaintext_recording("binding_capture_plaintext_saved", {{"w", w0}}, {w0}, {w0, w1});
-        check(count_kind(saved, binding::Kind::Constant) == 2 && is_constant(saved, "const:op:0", w0) &&
-                  is_constant(saved, "const:op:1", w1) && saved.find("const:w") == nullptr && no_warning(),
-              "a tagged plaintext captured inside an operation is that const:op:0 alone, without a warning");
+        check(count_kind(saved, binding::Kind::Constant) == 2 && saved.find("const:w") == nullptr,
+              "a tagged plaintext captured inside an operation: two constants, and no const:w");
+        check(is_constant(saved, "const:op:0", w0), "the tagged plaintext is const:op:0");
+        check(is_constant(saved, "const:op:1", w1), "and the other captured polynomial const:op:1");
+        check(no_warning(), "without a warning" + warnings());
 
         const auto named = plaintext_recording("binding_capture_plaintext_boot_name", {{"boot:0", w0}}, {w0});
         check(count_kind(named, binding::Kind::Constant) == 1 && is_constant(named, "const:boot:0", w0),
