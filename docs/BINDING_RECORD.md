@@ -19,6 +19,11 @@ Terms: a *big polynomial* is a ring element modulo Q, or Q·P for evaluation
 keys, held in RNS form; a *limb* is its `n` residues modulo one prime, stored in
 NBBF as one block. One trace address holds one limb.
 
+The record does not say how long an input's values hold. A recorder's fixed
+inputs (`fhetch::InputScope::Fixed`) are a legacy mark in the inputs index and
+do not reach the record: here, values that stay the same from one serve to the
+next are constants.
+
 ## Labels
 
 A label is `<kind>:<name>`, using the label index's characters and length
