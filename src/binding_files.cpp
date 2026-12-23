@@ -56,6 +56,9 @@ constexpr const char* kNoUploads =
 constexpr const char* kNoConstants =
     "; the binding record leaves out the recording's constants, and keeps its inputs, keys and outputs";
 
+// What an author's constant that cannot be recorded costs the program.
+constexpr const char* kNoAuthorConstant = "; the binding record leaves out that constant, and keeps the rest";
+
 // One labelled object: its big polynomials' tag_label calls, by big polynomial.
 using BigPolys = std::map<std::size_t, const rec::LabelledPolynomial*>;
 
@@ -269,6 +272,82 @@ std::vector<std::uint64_t> tower_key(const CapturedConstant& constant) {
     return key;
 }
 
+// The record's addresses, each the label of the object that holds it.
+std::map<std::uint64_t, std::string> held_addresses(const binding::BindingRecord& record) {
+    std::map<std::uint64_t, std::string> held;
+    for (const auto& object : record.objects)
+        for (const auto& run : object.runs)
+            for (std::uint16_t i = 0; i < run.limb_count; ++i) held.emplace(run.first_address + i, object.label);
+    return held;
+}
+
+// `capture` with the numbered constants, bootstrapping's then the operations',
+// all or none; `recorded` gets the towers of each one added.
+BindingCapture with_numbered_constants(const BindingCapture& capture,
+                                       std::set<std::vector<std::uint64_t>>& recorded) {
+    const auto& boot = capture.boot_constants;
+    const auto& op = capture.op_constants;
+    if (boot.failed || op.failed || (boot.objects.empty() && op.objects.empty())) return capture;
+    auto merged = capture;
+    std::set<std::vector<std::uint64_t>> added;
+    try {
+        for (const auto* constants : {&boot, &op}) {
+            const auto& primes = constants->primes;
+            if (merged.record.ring_dim == 0 && primes.ring_dim != 0)
+                add_moduli(merged, primes.ring_dim, primes.moduli, primes.roots);
+        }
+        // A polynomial captured again, as a second operation capture or a
+        // bootstrapping plaintext captured inside an operation, holds the
+        // limbs of its first capture: it keeps its number and has no object.
+        for (const auto* constants : {&boot, &op})
+            for (const auto& constant : constants->objects)
+                if (added.insert(tower_key(constant)).second) add_constant(merged, constant);
+        merged.record.validate();
+    } catch (const std::exception& e) {
+        warn(std::string("constants: ") + e.what() + kNoConstants);
+        return capture;
+    }
+    recorded = std::move(added);
+    return merged;
+}
+
+// `capture` with each of the author's constants the record can hold, after
+// those in `recorded`.
+BindingCapture with_author_constants(const BindingCapture& capture, std::set<std::vector<std::uint64_t>> recorded) {
+    if (capture.author_constants.empty()) return capture;
+    auto merged = capture;
+    try {
+        const auto& primes = capture.author_primes;
+        if (merged.record.ring_dim == 0 && primes.ring_dim != 0)
+            add_moduli(merged, primes.ring_dim, primes.moduli, primes.roots);
+        auto held = held_addresses(merged.record);
+        for (const auto& constant : capture.author_constants) {
+            // The towers of a constant before it: that one's object is its own.
+            if (recorded.count(tower_key(constant)) != 0) continue;
+            try {
+                if (merged.record.find(constant.label) != nullptr)
+                    throw std::runtime_error("another object is already " + constant.label);
+                for (const auto& tower : constant.towers)
+                    if (const auto it = held.find(tower.address); it != held.end())
+                        throw std::runtime_error("its address " + std::to_string(tower.address) + " is one of " +
+                                                 it->second + "'s");
+                add_constant(merged, constant);
+            } catch (const std::exception& e) {
+                warn(constant.label + ": " + e.what() + kNoAuthorConstant);
+                continue;
+            }
+            recorded.insert(tower_key(constant));
+            for (const auto& tower : constant.towers) held.emplace(tower.address, constant.label);
+        }
+        merged.record.validate();
+    } catch (const std::exception& e) {
+        warn(std::string("tagged plaintexts: ") + e.what() +
+             "; the binding record leaves them out, and keeps the rest");
+        return capture;
+    }
+    return merged;
+}
+
 }  // namespace
 
 void capture_step(const char* what, const std::function<void(BindingCapture&)>& step) {
@@ -292,6 +371,22 @@ void capture_constant_step(ConstantSource source, const std::function<void(Captu
         warn(std::string("constants: ") + e.what() + kNoConstants);
         constants.objects.clear();
         constants.failed = true;
+    }
+}
+
+void add_author_constant(const std::string& name, std::vector<ConstantTower> towers,
+                         const std::function<ContextPrimes()>& primes) {
+    auto& capture = binding_capture();
+    if (capture.failed || towers.empty()) return;
+    try {
+        CapturedConstant constant{binding::make_label(Kind::Constant, name), std::move(towers)};
+        if (capture.author_primes.ring_dim == 0) capture.author_primes = primes();
+        auto& kept = capture.author_constants;
+        const auto same_label = [&](const CapturedConstant& old) { return old.label == constant.label; };
+        kept.erase(std::remove_if(kept.begin(), kept.end(), same_label), kept.end());
+        kept.push_back(std::move(constant));
+    } catch (const std::exception& e) {
+        warn("a plaintext tagged '" + name + "': " + e.what() + kNoAuthorConstant);
     }
 }
 
@@ -337,34 +432,14 @@ BindingCapture with_binding_labels(BindingCapture capture) {
 }
 
 BindingCapture with_captured_constants(BindingCapture capture) {
-    const auto& boot = capture.boot_constants;
-    const auto& op = capture.op_constants;
-    if (capture.failed || boot.failed || op.failed || (boot.objects.empty() && op.objects.empty())) return capture;
+    if (capture.failed) return capture;
     try {
         capture.record.validate();
     } catch (const std::exception&) {
         return capture;  // invalid without the constants: write_binding_files says why
     }
-    auto merged = capture;
-    try {
-        for (const auto* constants : {&boot, &op}) {
-            const auto& primes = constants->primes;
-            if (merged.record.ring_dim == 0 && primes.ring_dim != 0)
-                add_moduli(merged, primes.ring_dim, primes.moduli, primes.roots);
-        }
-        // A polynomial captured again, as a second operation capture or a
-        // bootstrapping plaintext captured inside an operation, holds the
-        // limbs of its first capture: it keeps its number and has no object.
-        std::set<std::vector<std::uint64_t>> recorded;
-        for (const auto* constants : {&boot, &op})
-            for (const auto& constant : constants->objects)
-                if (recorded.insert(tower_key(constant)).second) add_constant(merged, constant);
-        merged.record.validate();
-    } catch (const std::exception& e) {
-        warn(std::string("constants: ") + e.what() + kNoConstants);
-        return capture;
-    }
-    return merged;
+    std::set<std::vector<std::uint64_t>> recorded;
+    return with_author_constants(with_numbered_constants(capture, recorded), recorded);
 }
 
 BindingFiles write_binding_files(const BindingCapture& capture, const std::filesystem::path& dir,

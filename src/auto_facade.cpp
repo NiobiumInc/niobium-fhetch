@@ -574,7 +574,9 @@ static bool load_plaintext_input_file_impl(
 // Walk a Plaintext's DCRTPoly towers — pin each tower's poly_id, allocate
 // a FHETCH address, and capture the NTT-domain coefficient values as
 // simulator live-in. Mirrors the per-tower capture loop already used by
-// tag_input<Ciphertext> and tag_bootstrap_precompute.
+// tag_input<Ciphertext> and tag_bootstrap_precompute. A plaintext is a
+// constant of the program, not an input: the binding record holds it as
+// const:<name>.
 template<>
 void Compiler::tag_input<lbcrypto::Plaintext>(
     const std::string& input_name,
@@ -583,10 +585,11 @@ void Compiler::tag_input<lbcrypto::Plaintext>(
     if (!pt) return;
     const auto& el = pt->GetElement<DCRTPoly>();
     const auto& towers = el.GetAllElements();
-    // A repeated tag is its own input (detail::input_instance_name).
+    // A repeated tag is its own constant (detail::input_instance_name).
     const std::string name = detail::input_instance_name(input_name);
 
     std::vector<uint64_t> addr_ids;
+    detail::ObjectTowers constant;
     for (const auto& poly : towers) {
         uintptr_t poly_id = poly.GetId();
         niobium::detail::pin_openfhe_id(poly_id);
@@ -595,6 +598,7 @@ void Compiler::tag_input<lbcrypto::Plaintext>(
         addr_ids.push_back(fhetch_addr);
 
         uint64_t modulus = poly.GetModulus().ConvertToInt();
+        constant.add(0, modulus, fhetch_addr);
         size_t n = poly.GetLength();
         std::vector<uint64_t> vals(n);
         const auto& vec = poly.GetValues();
@@ -606,6 +610,7 @@ void Compiler::tag_input<lbcrypto::Plaintext>(
     }
 
     write_plaintext_input_files(name, pt, addr_ids);
+    detail::capture_binding_author_constant(g_stored_cc, name, constant);
 
     std::cout << "[NIOBIUM] Tagged plaintext '" << name
               << "' (" << addr_ids.size() << " towers)" << std::endl;

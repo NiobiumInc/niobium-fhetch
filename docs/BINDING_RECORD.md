@@ -54,9 +54,18 @@ Another recorder may name its objects otherwise, and a reader treats these
 names like any other.
 
 - The recorder records each repeated `tag_input` of one name as its own
-  input: the first tag of `x` is `input:x`, the next ones `input:x_1`,
-  `input:x_2`, and so on. A client uploading by label names each tag that
-  way. `tag_input` refuses a name that one of these already holds.
+  object: the first tag of `x` is recorded as `x`, the next ones as `x_1`,
+  `x_2`, and so on, giving `input:x`, `input:x_1`, `input:x_2` when all are
+  ciphertexts. A client uploading by label names each tag that way.
+  `tag_input` refuses a name that one of these already holds.
+- A plaintext is a constant of the program, not an input: the recorder
+  records a plaintext tagged with `tag_input(name, plaintext)` as the constant
+  `const:<name>`, its one big polynomial the plaintext's element, with every
+  limb of it, whether or not the trace reads it. Tags of one name are counted
+  together, ciphertexts and plaintexts alike: a plaintext `x` and then a
+  ciphertext `x` are `const:x` and `input:x_1`. A later tag that
+  gives a tagged plaintext's label again, as after `clear_captured_inputs()`,
+  replaces that plaintext.
 - `key:relin` is the relinearization key for the `s^2` component of a
   ciphertext. `key:relin:<degree>`, 3 or more, relinearizes its `s^degree` component: a
   key set made for relinearizing ciphertexts of degree above 2 has one per
@@ -71,11 +80,11 @@ names like any other.
   It records each polynomial it captures inside an operation as one
   `const:op:<n>`, numbered from 0 in each recording: from `start()`, and from
   `stop_epoch()` for the next epoch.
-- A constant keeps its number but has no object when the trace reads none of
-  its limbs, or when its limbs are an earlier constant's, bootstrapping's
-  first. Numbers can therefore skip: `const:op:0` and `const:op:2` without
-  `const:op:1`.
-- A recording whose captured constants cannot all be recorded, such as one at
+- A numbered constant keeps its number but has no object when none of its
+  limbs has a trace address, or when its limbs are an earlier constant's,
+  bootstrapping's first. Numbers can therefore skip: `const:op:0` and
+  `const:op:2` without `const:op:1`.
+- A recording whose numbered constants cannot all be recorded, such as one at
   an address another object holds, has none of them in its record, and its
   other objects are unchanged.
 - A captured constant whose label an object named with `tag_label` already
@@ -83,6 +92,13 @@ names like any other.
   label and has none of the captured constants, and the recorder warns. An
   input, key or output named both by `tag_label` and by the capture is
   different: the recorder then writes no record at all.
+- The numbered constants come first, and a tagged plaintext never changes
+  them. Each tagged plaintext then joins the record on its own. One whose
+  limbs are those of a constant already there, a numbered one or an earlier
+  tag, has no object: that constant is it. One that cannot be recorded is
+  left out alone, and the recorder warns, naming it: a name that makes no
+  valid label, a label an object already has (a plaintext tagged `boot:0`
+  beside bootstrapping's `const:boot:0`), or an address another object holds.
 - Numbers (`<degree>`, `<g>`, `<n>`) are decimal without leading zeros.
 
 ## Object layout

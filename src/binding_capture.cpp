@@ -88,6 +88,14 @@ void add_object(BindingCapture& capture, const std::string& label, Kind kind, st
     capture.record.add_object(label, kind, static_cast<std::uint16_t>(big_polys), limbs);
 }
 
+// The towers of a constant, each with its prime and address.
+std::vector<ConstantTower> constant_towers(const ObjectTowers& towers) {
+    std::vector<ConstantTower> out;
+    out.reserve(towers.towers.size());
+    for (const auto& tower : towers.towers) out.push_back(ConstantTower{tower.modulus, tower.address});
+    return out;
+}
+
 }  // namespace
 
 void capture_binding_input(const std::string& name, const lbcrypto::Ciphertext<DCRTPoly>& ct,
@@ -140,11 +148,13 @@ void capture_binding_constant(const lbcrypto::CryptoContext<DCRTPoly>& cc, Const
         auto label = source == ConstantSource::Bootstrap ? binding::boot_constant_label(n)
                                                          : binding::op_constant_label(n);
         if (towers.towers.empty()) return;  // the trace reads none of it
-        CapturedConstant constant{std::move(label), {}};
-        constant.towers.reserve(towers.towers.size());
-        for (const auto& tower : towers.towers) constant.towers.push_back(ConstantTower{tower.modulus, tower.address});
-        constants.objects.push_back(std::move(constant));
+        constants.objects.push_back(CapturedConstant{std::move(label), constant_towers(towers)});
     });
+}
+
+void capture_binding_author_constant(const lbcrypto::CryptoContext<DCRTPoly>& cc, const std::string& name,
+                                     const ObjectTowers& towers) {
+    add_author_constant(name, constant_towers(towers), [&] { return cc ? context_primes(cc) : ContextPrimes{}; });
 }
 
 void capture_binding_key(const lbcrypto::CryptoContext<DCRTPoly>& cc, const std::string& label,
