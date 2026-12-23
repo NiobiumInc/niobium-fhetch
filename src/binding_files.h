@@ -21,7 +21,8 @@
  * join that copy last (with_captured_constants). Bootstrapping's constants
  * belong to the crypto context, which captures them once for every cycle;
  * an operation's belong to the cycle that captures them, so start() and
- * stop_epoch() clear them.
+ * stop_epoch() clear them. The author's, the plaintexts tagged with
+ * tag_input, stay as tagged inputs do: until reset().
  */
 #pragma once
 
@@ -87,6 +88,11 @@ struct BindingCapture {
     /// record its constants, never its inputs, keys or outputs.
     CapturedConstants boot_constants;  ///< const:boot:<n>, until reset()
     CapturedConstants op_constants;    ///< const:op:<n>, this cycle's
+    /// The plaintexts the author tagged, const:<name>, one per label, until
+    /// reset(). Each joins the record on its own (with_captured_constants):
+    /// one that cannot be recorded costs the record nothing else.
+    std::vector<CapturedConstant> author_constants;
+    ContextPrimes author_primes;  ///< as CapturedConstants::primes
 };
 
 /// The Compiler's capture (defined in compiler.cpp).
@@ -102,6 +108,13 @@ void capture_step(const char* what, const std::function<void(BindingCapture&)>& 
 /// and fails that source's constants, so the record gets none of the
 /// constants; the rest of the capture is unaffected.
 void capture_constant_step(ConstantSource source, const std::function<void(CapturedConstants&)>& step);
+
+/// Keeps the author's constant `const:<name>` at `towers`, in place of an
+/// earlier one of that label, unless the capture has failed. `primes` gives
+/// the primes of its context, asked for once. A name that makes no valid
+/// label warns, naming it, and keeps nothing; no other object is affected.
+void add_author_constant(const std::string& name, std::vector<ConstantTower> towers,
+                         const std::function<ContextPrimes()>& primes);
 
 /// Adds the primes of `moduli` the capture does not hold yet, each with its
 /// root of unity `roots[i]`, after those it holds. Throws when `ring_dim`
@@ -122,6 +135,12 @@ BindingCapture with_binding_labels(BindingCapture capture);
 /// outputs are written without the constants, and its primes are unchanged.
 /// A constant with the same towers as one before it, bootstrapping's first,
 /// keeps its number and has no object.
+///
+/// The author's constants come after those, each on its own: the record is
+/// what it is without them, plus every one it can hold. One with the towers
+/// of a constant before it has no object; one whose label or one of whose
+/// addresses an object already holds, or under a prime the program lacks, is
+/// left out with a warning naming it.
 BindingCapture with_captured_constants(BindingCapture capture);
 
 /// The files write_binding_files wrote, relative to its directory; empty for

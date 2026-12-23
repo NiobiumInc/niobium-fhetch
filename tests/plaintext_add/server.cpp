@@ -16,6 +16,9 @@
 //   clash-before       tags "adder_1", then "adder" twice: tag_input refuses
 //                      the second "adder", which would be recorded as "adder_1"
 //   clash-after        tags "adder" twice, then "adder_1": refused likewise
+// A plaintext is a constant of the program: after recording, the binding
+// record must hold the ciphertext as its only input and every tagged
+// plaintext as a constant (const:input_plaintext, const:adder, const:adder_1).
 // --retag-adder-once tags only the first adder on a cached replay (stacked).
 // --mult-after-replay makes a relinearization key before replay() and squares
 // the result after it, so a replay that dropped the eval keys fails.
@@ -24,6 +27,7 @@
 //                               [--mult-after-replay]
 
 #include "openfhe.h"
+#include "niobium/binding_record.h"
 #include "niobium/compiler.h"
 
 #include "ciphertext-ser.h"
@@ -31,6 +35,7 @@
 #include "key/key-ser.h"
 #include "scheme/ckksrns/ckksrns-ser.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <iostream>
@@ -39,6 +44,29 @@
 #include <vector>
 
 using namespace lbcrypto;
+
+// The recording's binding record holds input:input_cipher as its only input
+// and exactly `constants`, each of one big polynomial with limbs in the trace.
+static bool record_holds_constants(const std::vector<std::string>& constants) {
+    namespace binding = niobium::binding;
+    const auto path = niobium::compiler().get_program_directory() / (niobium::compiler().program_name() + ".nbbr");
+    const auto record = binding::BindingRecord::read(path);
+    const auto count = [&](binding::Kind kind) {
+        return static_cast<std::size_t>(std::count_if(record.objects.begin(), record.objects.end(),
+                                                      [kind](const binding::Object& o) { return o.kind == kind; }));
+    };
+    bool ok = count(binding::Kind::Input) == 1 && record.find("input:input_cipher") != nullptr &&
+              count(binding::Kind::Constant) == constants.size();
+    for (const auto& label : constants) {
+        const auto* constant = record.find(label);
+        ok = ok && constant != nullptr && constant->kind == binding::Kind::Constant && constant->poly_count == 1 &&
+             !constant->runs.empty();
+    }
+    for (const auto& object : record.objects)
+        std::cout << "[RECORD] " << object.label << ": " << object.poly_count << " big polynomial(s)" << std::endl;
+    if (!ok) std::cerr << "[ERROR] the binding record does not hold the tagged plaintexts as its constants" << std::endl;
+    return ok;
+}
 
 int main(int argc, char* argv[]) {
     // ---- Niobium compiler setup ----
@@ -153,6 +181,10 @@ int main(int argc, char* argv[]) {
 
         niobium::compiler().probe("output_cipher", ciphertextAfter);
         niobium::compiler().stop();
+
+        std::vector<std::string> constants{"const:input_plaintext"};
+        if (!adders.empty()) constants.insert(constants.end(), {"const:adder", "const:adder_1"});
+        if (!record_holds_constants(constants)) return 1;
     }
 
     // ---- REPLAY: execute trace through the FHETCH simulator ----

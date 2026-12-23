@@ -43,7 +43,21 @@
  *    and the trace reads it; one saved before start() is not;
  *  - a polynomial captured twice is recorded once, under its first number,
  *    and one of bootstrapping's plaintexts captured inside an operation
- *    stays const:boot:<n>.
+ *    stays const:boot:<n>;
+ *  - a plaintext tagged with tag_input is the constant const:<name>, never an
+ *    input, holding every limb of its element (fewer at a lower level),
+ *    whether or not the trace reads them; one the program adds without
+ *    tagging is not in the record, and reset() clears the tagged ones;
+ *  - tags of one name are counted together: two plaintexts are const:w and
+ *    const:w_1, a ciphertext and a plaintext input:x and const:x_1, or
+ *    const:s and input:s_1; one plaintext tagged twice is const:w alone;
+ *  - the numbered constants come first: a tagged plaintext captured inside an
+ *    operation as well is that const:op:<n> alone; one tagged boot:0 is
+ *    const:boot:0, and one tagged op:0 beside a captured const:op:0, or with
+ *    a name that makes no valid label, is left out alone, with a warning,
+ *    and the operation's and bootstrapping's constants stay;
+ *  - a plaintext tagged after clear_captured_inputs() under a label the
+ *    record has replaces the earlier one.
  */
 #include "compiler_internal.h"
 #include "niobium/binding_record.h"
@@ -649,6 +663,177 @@ int main() {
     check(holds_constants(twice, boot_plaintexts(boot_cc), binding::boot_constant_label) &&
               twice.find("const:op:2") == nullptr,
           "a bootstrapping plaintext captured inside an operation stays const:boot:0, with no const:op:2");
+
+    // Plaintexts the author tags: constants, const:<name>. `tags` are tagged in
+    // order after x, `added` are added to x, and `saved` are captured inside
+    // an operation as well. What it warns is in `said`.
+    using Tags = std::vector<std::pair<std::string, lbcrypto::Plaintext>>;
+    lbcrypto::Ciphertext<DCRTPoly> plaintext_sum;
+    const auto plaintext_recording = [&](const std::string& name, const Tags& tags,
+                                         const std::vector<lbcrypto::Plaintext>& added,
+                                         const std::vector<lbcrypto::Plaintext>& saved = {}) {
+        compiler.reset();
+        init();
+        compiler.set_program_info(name, "1.0", "plaintexts tagged as constants");
+        compiler.set_program_directory(dir / name);
+        compiler.capture_crypto_context(cc);
+        said.str("");
+        std::cout.rdbuf(said.rdbuf());
+        compiler.tag_input("x", x);
+        for (const auto& [tag_name, pt] : tags) compiler.tag_input(tag_name, pt);
+        compiler.start();
+        plaintext_sum = x;
+        for (auto pt : added) plaintext_sum = cc->EvalAdd(plaintext_sum, pt);  // EvalAdd takes a Plaintext&
+        for (const auto& pt : saved) niobium::detail::save_dcrt_poly_as_input(&pt->GetElement<DCRTPoly>());
+        compiler.probe("y", plaintext_sum);
+        compiler.stop();
+        std::cout.rdbuf(out);
+        return record_written();
+    };
+    const auto element = [](const lbcrypto::Plaintext& pt) { return &pt->GetElement<DCRTPoly>(); };
+    // `rec` holds `label` as a constant with exactly `pt`'s limbs.
+    const auto is_constant = [&](const binding::BindingRecord& r, const std::string& label,
+                                 const lbcrypto::Plaintext& pt) {
+        return holds_constants(r, {element(pt)}, [&](std::size_t) { return label; });
+    };
+    const auto left_out_alone = [&](const std::string& what) {
+        return said.str().find(what) != std::string::npos &&
+               said.str().find("leaves out that constant, and keeps the rest") != std::string::npos &&
+               said.str().find("leaves out the recording's constants") == std::string::npos;
+    };
+    const auto no_warning = [&] { return said.str().find("WARNING") == std::string::npos; };
+    const auto w0 = cc->MakeCKKSPackedPlaintext(xs);
+    const auto w1 = cc->MakeCKKSPackedPlaintext(std::vector<double>{1.0, 2.0});
+    {
+        const auto tagged = plaintext_recording("binding_capture_plaintext", {{"w", w0}}, {w0});
+        check(tagged.objects.size() == 3 && count_kind(tagged, binding::Kind::Input) == 1 &&
+                  tagged.find("input:x") != nullptr && tagged.find("output:y") != nullptr &&
+                  tagged.find("input:w") == nullptr,
+              "a tagged plaintext: 3 objects, input:x, output:y and a constant, and no input:w");
+        check_object(tagged, "const:w", binding::Kind::Constant, {element(w0)});
+        nlohmann::json tagged_replay;
+        std::ifstream(compiler.get_program_directory() / "fhetch_replay.json") >> tagged_replay;
+        const auto trace = niobium::fhetch::read_fhetch_file(compiler.get_program_directory() /
+                                                             tagged_replay.at("program_name").get<std::string>());
+        std::set<std::uint64_t> read;
+        for (const auto& inst : trace.program.instructions) read.insert({inst.src1, inst.src2});
+        const auto* constant = tagged.find("const:w");
+        const auto limbs = constant != nullptr ? addresses(*constant) : std::set<std::uint64_t>{};
+        std::vector<std::uint64_t> limbs_read;
+        std::set_intersection(read.begin(), read.end(), limbs.begin(), limbs.end(), std::back_inserter(limbs_read));
+        check(trace.ok && limbs.size() == element(w0)->GetNumOfElements() && !limbs_read.empty(),
+              "const:w holds all " + std::to_string(limbs.size()) + " limbs of the plaintext, and the trace reads " +
+                  std::to_string(limbs_read.size()) + " of them");
+
+        // reset() cleared const:w: the same program without the tag has none.
+        const auto untagged = plaintext_recording("binding_capture_plaintext_untagged", {}, {w0});
+        check(untagged.objects.size() == 2 && count_kind(untagged, binding::Kind::Constant) == 0,
+              "after reset(), a plaintext the program adds without tagging is not in the record");
+        check_object(untagged, "input:x", binding::Kind::Input, elements(x));
+        check_object(untagged, "output:y", binding::Kind::Output, elements(plaintext_sum));
+
+        const auto unused = plaintext_recording("binding_capture_plaintext_unused", {{"w", w0}}, {w1});
+        check(count_kind(unused, binding::Kind::Constant) == 1 && is_constant(unused, "const:w", w0),
+              "a tagged plaintext the program never reads is const:w, with every limb");
+
+        const auto low = cc->MakeCKKSPackedPlaintext(xs, 1, 1);
+        const auto lower = plaintext_recording("binding_capture_plaintext_level", {{"w", w0}, {"low", low}}, {low});
+        const auto* low_constant = lower.find("const:low");
+        check(element(low)->GetNumOfElements() < element(w0)->GetNumOfElements() && low_constant != nullptr &&
+                  addresses(*low_constant).size() == element(low)->GetNumOfElements() &&
+                  is_constant(lower, "const:low", low) && is_constant(lower, "const:w", w0),
+              "a plaintext at a lower level is a constant of its " +
+                  std::to_string(element(low)->GetNumOfElements()) + " limbs");
+    }
+    {
+        const auto two = plaintext_recording("binding_capture_plaintext_repeat", {{"w", w0}, {"w", w1}}, {w0, w1});
+        check(count_kind(two, binding::Kind::Constant) == 2 && is_constant(two, "const:w", w0) &&
+                  is_constant(two, "const:w_1", w1),
+              "a name tagged for two plaintexts: const:w and const:w_1");
+
+        const auto same = plaintext_recording("binding_capture_plaintext_twice", {{"w", w0}, {"w", w0}}, {w0});
+        check(count_kind(same, binding::Kind::Constant) == 1 && is_constant(same, "const:w", w0) && no_warning(),
+              "one plaintext tagged twice is const:w alone, without a warning");
+
+        // A name a ciphertext and a plaintext share, in both orders.
+        const auto after = plaintext_recording("binding_capture_plaintext_shared", {{"x", w0}}, {w0});
+        check(after.objects.size() == 3 && after.find("input:x") != nullptr && is_constant(after, "const:x_1", w0),
+              "a plaintext tagged x after a ciphertext x: input:x and const:x_1");
+        compiler.reset();
+        init();
+        compiler.set_program_info("binding_capture_plaintext_shared_first", "1.0", "a plaintext, then a ciphertext");
+        compiler.set_program_directory(dir / "plaintext_shared_first");
+        compiler.capture_crypto_context(cc);
+        compiler.tag_input("s", w0);
+        compiler.tag_input("s", x);
+        compiler.start();
+        auto w0_ref = w0;
+        const auto shared_sum = cc->EvalAdd(x, w0_ref);
+        compiler.probe("y", shared_sum);
+        compiler.stop();
+        const auto before = record_written();
+        check(before.objects.size() == 3 && is_constant(before, "const:s", w0) && before.find("input:s") == nullptr,
+              "a plaintext tagged s before a ciphertext s: const:s, and no input:s");
+        check_object(before, "input:s_1", binding::Kind::Input, elements(x));
+
+        // Tagged again after clear_captured_inputs(): the later plaintext is const:s.
+        compiler.clear_captured_inputs();
+        compiler.tag_input("s", w1);
+        compiler.start();
+        auto w1_ref = w1;
+        compiler.probe("y", cc->EvalAdd(x, w1_ref));
+        compiler.stop();
+        const auto retagged = record_written();
+        check(count_kind(retagged, binding::Kind::Constant) == 1 && is_constant(retagged, "const:s", w1) &&
+                  retagged.find("input:s_1") != nullptr,
+              "a plaintext tagged s again after clear_captured_inputs() replaces const:s, and the input stays");
+    }
+    {
+        // The numbered constants come first, and a tagged plaintext never costs one.
+        const auto saved = plaintext_recording("binding_capture_plaintext_saved", {{"w", w0}}, {w0}, {w0, w1});
+        check(count_kind(saved, binding::Kind::Constant) == 2 && is_constant(saved, "const:op:0", w0) &&
+                  is_constant(saved, "const:op:1", w1) && saved.find("const:w") == nullptr && no_warning(),
+              "a tagged plaintext captured inside an operation is that const:op:0 alone, without a warning");
+
+        const auto named = plaintext_recording("binding_capture_plaintext_boot_name", {{"boot:0", w0}}, {w0});
+        check(count_kind(named, binding::Kind::Constant) == 1 && is_constant(named, "const:boot:0", w0),
+              "a plaintext tagged boot:0, without bootstrapping, is const:boot:0");
+
+        const auto taken = plaintext_recording("binding_capture_plaintext_taken", {{"op:0", w0}}, {w0}, {w1});
+        check(taken.objects.size() == 3 && is_constant(taken, "const:op:0", w1),
+              "a plaintext tagged op:0 beside a captured const:op:0 is left out, and const:op:0 stays");
+        check(left_out_alone("const:op:0"), "and the warning names const:op:0 and says the rest is kept");
+
+        const auto bad = plaintext_recording("binding_capture_plaintext_bad_name", {{"my weights", w0}, {"w", w0}},
+                                             {w0}, {w1});
+        check(bad.objects.size() == 4 && is_constant(bad, "const:op:0", w1) && is_constant(bad, "const:w", w0),
+              "a plaintext tagged 'my weights' is left out alone: const:op:0 and const:w stay");
+        check(left_out_alone("'my weights'"), "and the warning names it and says the rest is kept");
+
+        // Beside bootstrapping's constants, which stay too.
+        compiler.reset();
+        init();
+        compiler.set_program_info("binding_capture_plaintext_boot", "1.0", "tagged plaintexts beside bootstrapping");
+        compiler.set_program_directory(dir / "plaintext_boot");
+        compiler.capture_crypto_context(boot_cc);
+        const auto b0 = boot_cc->MakeCKKSPackedPlaintext(xs);
+        said.str("");
+        std::cout.rdbuf(said.rdbuf());
+        compiler.tag_input("my weights", b0);
+        compiler.tag_input("boot:0", b0);
+        compiler.tag_input("w", b0);
+        compiler.start();
+        compiler.stop();
+        std::cout.rdbuf(out);
+        const auto beside = record_written();
+        check(beside.objects.size() == boot_count + 1 &&
+                  holds_constants(beside, boot_plaintexts(boot_cc), binding::boot_constant_label) &&
+                  is_constant(beside, "const:w", b0),
+              "plaintexts tagged 'my weights' and boot:0 beside bootstrapping are left out alone: its " +
+                  std::to_string(boot_count) + " constants and const:w stay");
+        check(left_out_alone("'my weights'") && left_out_alone("another object is already const:boot:0"),
+              "and the warnings name both and say the rest is kept");
+    }
 
     std::filesystem::remove_all(dir);
     std::cout << g_passed << " passed, " << g_failed << " failed\n";

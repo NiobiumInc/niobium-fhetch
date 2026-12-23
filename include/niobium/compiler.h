@@ -145,9 +145,11 @@ class Compiler {
     // header does not depend on OpenFHE.
 
     /// Tag an input ciphertext/plaintext for recording.
-    /// Tagging one name again records another input: the first tag of
-    /// "x" is recorded as "x", the next ones as "x_1", "x_2", ... (its binding
-    /// label input:x_1, ...). On a cached replay, tag each name as often as it
+    /// Tagging one name again records another object: the first tag of
+    /// "x" is recorded as "x", the next ones as "x_1", "x_2", ... A ciphertext
+    /// is an input of the program (binding label input:x, input:x_1, ...); a
+    /// plaintext is a constant of it (const:x, const:x_1, ...), and the
+    /// tags of one name are counted together. On a cached replay, tag each name as often as it
     /// was recorded, or not at all: a name tagged fewer times warns, and its
     /// untagged instances use their recorded data.
     /// @param input_name  Name for the input.
