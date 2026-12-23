@@ -454,6 +454,7 @@ class Compiler {
     // Record that a captured input keeps its values from one serve to the
     // next (fhetch::tag_input with InputScope::Fixed): inputs.json lists it
     // with "scope": "fixed". No-op if `input_name` has no captured record yet.
+    // LEGACY: the mark lives in the inputs index alone (see fhetch::InputScope).
     void set_input_fixed(const std::string &input_name);
 
   private:

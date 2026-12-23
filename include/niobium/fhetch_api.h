@@ -62,6 +62,14 @@ enum class Format { Coefficient, Evaluation };
 /// Fixed: they are the same in every serve (model weights, a database), so a
 /// replay that serves the program again may keep them on the device. A
 /// recorder writes a Fixed input as "scope": "fixed" in its inputs index.
+///
+/// LEGACY, carried over from the main branch so that code written against it
+/// builds here. DO NOT BUILD ON IT. A scope is written only to the inputs
+/// index, a legacy file that is being removed; the binding record does not
+/// carry it, so a program published as a binding record has no fixed inputs.
+/// There, values that stay the same across serves are constants ("const:"
+/// labels), uploaded once with the program. The scope goes when the inputs
+/// index goes, unless it is given a place in the binding record first.
 enum class InputScope { PerRequest, Fixed };
 
 // ============================================================================
@@ -430,6 +438,7 @@ void tag_input(const std::string& name, const MRPArray& arr);
 /// reset_for_epoch(), and a Fixed name may not contain '.' (a replay finds a
 /// fixed input's values by the name in their labels); either is refused with
 /// std::runtime_error naming the input, before anything is recorded.
+/// LEGACY: see InputScope.
 void tag_input(const std::string& name, const Polynomial& p, InputScope scope);
 void tag_input(const std::string& name, const MRP& m, InputScope scope);
 void tag_input(const std::string& name, const SRPArray& arr, InputScope scope);
