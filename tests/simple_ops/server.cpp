@@ -39,7 +39,11 @@ int main(int argc, char* argv[]) {
     niobium::compiler().init(argc, argv);
     niobium::compiler().set_program_info(
         "simple_ops_server", "1.0", "CKKS simple ops — FHETCH trace");
-    niobium::compiler().set_build_info(__FILE__, __LINE__, __TIMESTAMP__);
+    // Fixed build info, not __FILE__, __LINE__ and __TIMESTAMP__, which name
+    // the checkout and the source file's time: a recording of this program
+    // then repeats byte for byte from any build and any copy of this server
+    // (SOURCE_DATE_EPOCH fixes its clock).
+    niobium::compiler().set_build_info("simple_ops/server.cpp", 0, "");
 
     niobium::Compiler::CacheParameters params;
     params.push_back({"workload", "simple_ops"});
